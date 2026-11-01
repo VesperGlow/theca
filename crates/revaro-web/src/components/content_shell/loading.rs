@@ -69,7 +69,7 @@ impl ListingController {
             let current_page = page.get_untracked();
             if matches!(
                 current_page,
-                LibraryPage::Home | LibraryPage::Files | LibraryPage::Trash
+                LibraryPage::Home | LibraryPage::Files | LibraryPage::Trash | LibraryPage::Games
             ) {
                 active.with_value(|controller| {
                     if let Some(controller) = controller {

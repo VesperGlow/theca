@@ -20,6 +20,7 @@ test('resource worker reads binary ranges, inflates and rejects corrupt bytes', 
         { id: 1, method: 0, packed: 3, crc: 0x352441c2 },
         { id: 2, method: 8, packed: 5, crc: 0x352441c2 },
         { id: 3, method: 0, packed: 3, crc: 0 },
+        { id: 4, method: 0, packed: 3, crc: null },
       ]) {
         results.push(await new Promise(resolve => {
           worker.onmessage = ({ data }) => resolve({ id: data.id, error: data.error, text: data.bytes ? new TextDecoder().decode(data.bytes) : undefined })
@@ -29,6 +30,6 @@ test('resource worker reads binary ranges, inflates and rejects corrupt bytes', 
       return results
     } finally { worker.terminate() }
   })
-  expect(results).toEqual([{ id: 1, error: undefined, text: 'abc' }, { id: 2, error: undefined, text: 'abc' }, { id: 3, error: 'Prefetch size/CRC mismatch', text: undefined }])
-  expect(ranges).toEqual(['bytes=7-9', 'bytes=7-11', 'bytes=7-9'])
+  expect(results).toEqual([{ id: 1, error: undefined, text: 'abc' }, { id: 2, error: undefined, text: 'abc' }, { id: 3, error: 'Prefetch size/CRC mismatch', text: undefined }, { id: 4, error: undefined, text: 'abc' }])
+  expect(ranges).toEqual(['bytes=7-9', 'bytes=7-11', 'bytes=7-9', 'bytes=7-9'])
 })

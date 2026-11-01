@@ -988,3 +988,31 @@ fn api_request_with_timeout(
     };
     builder.abort_signal(Some(&signal))
 }
+
+pub async fn fetch_games() -> Result<Vec<revaro_core::galgame::Game>, RequestError> {
+    get_json("/api/library/games").await
+}
+pub async fn inspect_game_source(
+    id: &str,
+) -> Result<revaro_core::galgame::GameSource, RequestError> {
+    get_json(&format!("/api/library/games/source/{id}")).await
+}
+pub async fn save_game(
+    id: Option<&str>,
+    input: &revaro_core::galgame::SaveGame,
+) -> Result<revaro_core::galgame::Game, RequestError> {
+    let builder = match id {
+        Some(id) => Request::put(&format!("/api/library/games/{id}")),
+        None => Request::post("/api/library/games"),
+    };
+    let request = api_request(builder)
+        .json(input)
+        .map_err(|e| request_transport(e.to_string()))?;
+    send_json(request).await
+}
+pub async fn remove_game(id: &str) -> Result<(), RequestError> {
+    let request = api_request(Request::delete(&format!("/api/library/games/{id}")))
+        .build()
+        .map_err(|e| request_transport(e.to_string()))?;
+    send_empty(request).await
+}

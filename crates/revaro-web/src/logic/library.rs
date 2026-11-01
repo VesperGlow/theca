@@ -7,17 +7,19 @@ pub enum LibraryPage {
     Music,
     Gallery,
     Videos,
+    Games,
     Files,
     Trash,
 }
 
 impl LibraryPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Home,
         Self::Books,
         Self::Music,
         Self::Gallery,
         Self::Videos,
+        Self::Games,
         Self::Files,
         Self::Trash,
     ];
@@ -28,6 +30,7 @@ impl LibraryPage {
             Self::Music => "/music",
             Self::Gallery => "/gallery",
             Self::Videos => "/videos",
+            Self::Games => "/games",
             Self::Files => "/files",
             Self::Trash => "/trash",
         }
@@ -39,6 +42,7 @@ impl LibraryPage {
             Self::Music => "音乐",
             Self::Gallery => "图片",
             Self::Videos => "视频",
+            Self::Games => "Galgame",
             Self::Files => "文件",
             Self::Trash => "回收站",
         }
@@ -70,6 +74,7 @@ impl LibraryPage {
             "/gallery" => Self::Gallery,
             "/files" => Self::Files,
             "/videos" => Self::Videos,
+            "/games" => Self::Games,
             "/trash" => Self::Trash,
             p if p.starts_with("/library/stacks/") || p.starts_with("/library/series/") => {
                 Self::Books
@@ -147,6 +152,7 @@ mod tests {
             ("/music", LibraryPage::Music),
             ("/gallery", LibraryPage::Gallery),
             ("/videos", LibraryPage::Videos),
+            ("/games/", LibraryPage::Games),
             ("/trash", LibraryPage::Trash),
         ] {
             assert_eq!(LibraryPage::from_path(path), page);

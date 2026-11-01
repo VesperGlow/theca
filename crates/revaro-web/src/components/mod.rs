@@ -17,6 +17,7 @@ pub(crate) mod editor_draft;
 mod file_browser;
 mod file_browser_header;
 mod file_card;
+mod game_library;
 mod listening_sync;
 mod login;
 mod management;

@@ -1,7 +1,7 @@
 // Share metadata selects resources; query strings cannot override games or saves.
 (async () => {
     'use strict';
-    const match = /^\/g\/([A-Za-z0-9_-]{1,64})\/?$/.exec(location.pathname);
+    const match = /^(?:\/g\/[A-Za-z0-9_-]{1,64}|\/p\/[0-9a-zA-Z]{1,11})\/?$/.exec(location.pathname);
     const loading = document.getElementById('loading');
     const status = document.getElementById('status');
     const overlay = document.getElementById('error-overlay');
@@ -35,7 +35,7 @@
     try {
         if (!match) throw new Error('游戏分享链接无效');
         status.textContent = '正在加载游戏…';
-        const response = await fetch(`/g/${match[1]}/manifest`, {cache: 'no-store'});
+        const response = await fetch(`${location.pathname.replace(/\/$/, '')}/manifest`, {cache: 'no-store'});
         if (!response.ok) {
             let detail;
             try { detail = (await response.json()).error?.message; } catch (_) { /* proxy response */ }

@@ -119,6 +119,17 @@ async fn main() -> ExitCode {
         }
     };
 
+    let local_listener = match config.local_listen_addr() {
+        Some(local_addr) => match tokio::net::TcpListener::bind(local_addr).await {
+            Ok(listener) => Some((local_addr, listener)),
+            Err(error) => {
+                tracing::error!(%error, addr = %local_addr, "local upload listener failed");
+                return ExitCode::FAILURE;
+            }
+        },
+        None => None,
+    };
+
     state.maintenance.start();
 
     tracing::info!(
@@ -126,15 +137,30 @@ async fn main() -> ExitCode {
         data_dir = %config.data_dir.display(),
         web_dir = %config.web_dir.display(),
         base_url = %config.base_url,
+        local_addr = ?config.local_listen_addr(),
         "server started"
     );
 
-    let result = axum::serve(
+    let public_server = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(shutdown_signal())
-    .await;
+    );
+    let result = if let Some((local_addr, local_listener)) = local_listener {
+        tracing::info!(addr = %local_addr, "local upload listener started");
+        let local_app = router::build_local(state.clone());
+        let local_server = axum::serve(
+            local_listener,
+            local_app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        );
+        tokio::select! {
+            result = public_server.with_graceful_shutdown(shutdown_signal()) => result,
+            result = local_server.with_graceful_shutdown(shutdown_signal()) => result,
+        }
+    } else {
+        public_server
+            .with_graceful_shutdown(shutdown_signal())
+            .await
+    };
     state.maintenance.close().await;
     state.cache.close().await;
     match result {

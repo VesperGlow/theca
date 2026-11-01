@@ -14,6 +14,8 @@ TRUSTED_PROXIES=127.0.0.1/32,::1/128
 
 `APP_BASE_URL` 必须与浏览器访问的 origin（协议、域名、端口）一致；登录和上传等写请求的 `Origin` 校验、分享链接均使用这个固定地址，不使用请求的 Host 或转发 Host 构造链接。代理应原样转发 URI、查询参数、Host、Origin 和 Cookie。应用不会向客户端发布内部 HTTP 地址，也不会把健康检查重定向到公网地址。
 
+如需在服务器本机导入文件，可以设置 `APP_LOCAL_ADDR=127.0.0.1:8081`。这个端口只提供上传 API，不需要登录，也不经过公网入口；它不能访问文件管理、书库或播放器路由。省略该变量则不监听本地上传端口。上传客户端可使用同一套 `/api/uploads` 分片接口，并发送 `Origin` 也不是必需的。
+
 `COOKIE_SECURE` 留空时根据 `APP_BASE_URL` 自动设置。可信代理的单值 `X-Forwarded-Proto: https` 也会启用 Secure Cookie 和 HTTPS 安全响应头。会话 Cookie 保持 `HttpOnly; SameSite=Lax; Path=/`，不设置 Domain；退出登录和修改密码使用相同的安全属性清除 Cookie。公网部署必须使用 HTTPS，浏览器的 Service Worker 和 SHA-256 上传校验需要安全上下文；本地开发可用 localhost。
 
 `TRUSTED_PROXIES` 默认为空。只填写直接代理及代理链所用的具体 IP/CIDR：

@@ -1012,7 +1012,10 @@
                 // Retain the blocks until this read is assembled: unrelated
                 // async reads may evict them from the bounded LRU meanwhile.
                 var blocks = [];
-                for (var b = first; b <= last; b++) blocks.push(await this._ensureBlock(e, b));
+                // A sub-512 KiB read spans at most three 256 KiB blocks.
+                // Start them together instead of paying one network RTT per block.
+                for (var b = first; b <= last; b++) blocks.push(this._ensureBlock(e, b));
+                blocks = await Promise.all(blocks);
                 out = new Uint8Array(n);
                 this._assembleFromBlocks(e, f.pos, out, blocks);
             }

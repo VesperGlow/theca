@@ -54,6 +54,24 @@ pub fn build(state: Arc<AppState>) -> Router {
         ))
 }
 
+/// Build the loopback-only upload surface. Keep this separate from `build`
+/// so a local unauthenticated client cannot reach file management, libraries,
+/// shares, or the player.
+pub fn build_local(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/healthz", get(health))
+        .route("/readyz", get(ready))
+        .nest("/api", crate::upload_routes::routes())
+        .with_state(state.clone())
+        .layer(axum::middleware::from_fn(
+            crate::middleware::local_upload_access,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            crate::middleware::security_headers,
+        ))
+}
+
 /// Liveness probe: the process is up.
 async fn health() -> Json<Health> {
     Json(Health {
@@ -119,6 +137,7 @@ fn api() -> Router<Arc<AppState>> {
         .merge(crate::share_routes::routes())
         .merge(crate::listing_routes::routes())
         .merge(crate::library_routes::routes())
+        .merge(crate::game_library::routes())
         .merge(crate::version_routes::routes())
         .merge(crate::system_routes::routes())
         .merge(crate::media_routes::routes())
@@ -298,5 +317,22 @@ pub(crate) mod tests {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let text = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(text.contains("cargo xtask web-build"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn local_upload_surface_does_not_require_authentication_or_origin() {
+        let response = build_local(test_state().await)
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/uploads")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_ne!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_ne!(response.status(), StatusCode::FORBIDDEN);
     }
 }

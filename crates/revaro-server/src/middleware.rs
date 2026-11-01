@@ -20,6 +20,22 @@ use revaro_core::ApiError;
 
 use crate::state::AppState;
 
+/// Marker inserted only by the loopback upload listener.
+#[derive(Debug, Clone, Copy)]
+pub struct LocalUploadAccess;
+
+/// Give the loopback-only upload surface its deliberately unauthenticated
+/// identity. The listener is bound to a loopback address and exposes only the
+/// upload routes; the public application keeps the normal session checks.
+pub async fn local_upload_access(mut request: Request, next: Next) -> Response {
+    request.extensions_mut().insert(LocalUploadAccess);
+    request.extensions_mut().insert(crate::auth::AuthUser {
+        username: "local-upload".to_owned(),
+        token: String::new(),
+    });
+    next.run(request).await
+}
+
 /// Content-Security-Policy applied to every response.
 ///
 /// `script-src 'self' 'wasm-unsafe-eval'` permits the browser's WebAssembly

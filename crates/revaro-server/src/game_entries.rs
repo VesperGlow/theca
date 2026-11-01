@@ -294,3 +294,63 @@ pub async fn archive_index(
     .await
     .map_err(|_| ApiError::internal("读取 ZIP 目录失败"))?
 }
+
+/// Read one bounded cover from the existing archive, without extracting game data.
+pub(crate) async fn cover_bytes(
+    state: &Arc<AppState>,
+    file: &revaro_core::model::File,
+) -> Result<Option<Vec<u8>>, ApiError> {
+    let permit = state
+        .zip_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::too_many_requests("正在读取其他 ZIP，请稍后重试"))?;
+    let object = state
+        .files
+        .open(&file.object_key)
+        .await
+        .map_err(|_| ApiError::not_found("游戏 ZIP 不存在"))?;
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut reader = DirectoryReader {
+            reader: object.reader,
+            runtime,
+            remaining: 20 << 20,
+        };
+        bounded_directory(&mut reader).map_err(|_| ApiError::bad_request("ZIP 目录无效"))?;
+        let mut zip =
+            zip::ZipArchive::new(reader).map_err(|_| ApiError::bad_request("ZIP 目录无效"))?;
+        let mut candidates = Vec::new();
+        for i in 0..zip.len() {
+            let f = zip
+                .by_index(i)
+                .map_err(|_| ApiError::bad_request("ZIP 条目无效"))?;
+            if f.is_dir() || f.is_symlink() || f.size() > 8 << 20 {
+                continue;
+            }
+            if let Ok(name) = f.name()
+                && let Some(rank) = crate::game_library::ranked_cover(&name)
+            {
+                candidates.push((rank, i));
+            }
+        }
+        candidates.sort();
+        let Some((_, i)) = candidates.first() else {
+            return Ok(None);
+        };
+        let f = zip
+            .by_index(*i)
+            .map_err(|_| ApiError::bad_request("封面读取失败"))?;
+        let mut data = Vec::new();
+        f.take((8 << 20) + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| ApiError::bad_request("封面读取失败"))?;
+        if data.len() > 8 << 20 {
+            return Err(ApiError::payload_too_large("封面过大"));
+        }
+        Ok(Some(data))
+    })
+    .await
+    .map_err(|_| ApiError::internal("封面读取失败"))?
+}

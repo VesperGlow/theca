@@ -157,6 +157,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "021_siglus_key_config.sql",
         sql: include_str!("../migrations/021_siglus_key_config.sql"),
     },
+    Migration {
+        version: 22,
+        name: "022_game_library.sql",
+        sql: include_str!("../migrations/022_game_library.sql"),
+    },
+    Migration {
+        version: 23,
+        name: "023_game_short_ids.sql",
+        sql: include_str!("../migrations/023_game_short_ids.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.
@@ -592,7 +602,7 @@ impl Database {
                 continue;
             }
             let transaction = connection
-                .transaction()
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(|source| DbError::Migration {
                     name: migration.name,
                     source,
@@ -603,6 +613,12 @@ impl Database {
                     name: migration.name,
                     source,
                 })?;
+            if migration.version == 23 {
+                crate::game_ids::backfill(&transaction).map_err(|source| DbError::Migration {
+                    name: migration.name,
+                    source,
+                })?;
+            }
             transaction
                 .execute(
                     "INSERT INTO schema_migrations(version, applied_at) VALUES(?1, ?2)",
@@ -801,6 +817,69 @@ mod tests {
             );
             assert!(!migration.sql.trim().is_empty());
         }
+    }
+
+    #[test]
+    fn game_short_ids_backfill_once_and_preserve_internal_associations() {
+        let directory =
+            std::env::temp_dir().join(format!("revaro-game-upgrade-{}", crate::ids::new_id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("revaro.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            configure(&c).unwrap();
+            c.execute_batch("CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY,applied_at TEXT NOT NULL)").unwrap();
+            for migration in &MIGRATIONS[..22] {
+                c.execute_batch(migration.sql).unwrap();
+                c.execute(
+                    "INSERT INTO schema_migrations VALUES(?1,'now')",
+                    [migration.version],
+                )
+                .unwrap();
+            }
+            for id in ["old-one", "old-two"] {
+                c.execute("INSERT INTO games(id,file_id,name,engine,entry,key_config,cover,updated_at) VALUES(?1,?2,'Old game','siglus','Scene.pck','original-config',x'010203','original-time')", rusqlite::params![id,ROOT_ID]).unwrap();
+            }
+        }
+        let database = Database::open(&path).unwrap();
+        let original: Vec<(String, String)> = {
+            let c = database.acquire().unwrap();
+            let rows = c
+                .prepare("SELECT id,short_id FROM games ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap();
+            assert_ne!(rows[0].1, rows[1].1);
+            assert!(rows.iter().all(|r| crate::game_ids::valid_short_id(&r.1)));
+            assert_eq!(c.query_row("SELECT count(*) FROM games WHERE file_id=?1 AND key_config='original-config' AND cover=x'010203' AND updated_at='original-time'",[ROOT_ID],|r| r.get::<_, i64>(0)).unwrap(),2);
+            assert!(
+                c.execute("UPDATE games SET short_id='changed' WHERE id='old-one'", [])
+                    .is_err()
+            );
+            assert!(
+                c.execute("UPDATE games SET short_id=NULL WHERE id='old-one'", [])
+                    .is_err()
+            );
+            assert!(c.execute("INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) SELECT 'duplicate',file_id,name,engine,entry,updated_at,short_id FROM games WHERE id='old-one'", []).is_err());
+            assert!(c.execute("INSERT INTO games(id,file_id,name,engine,entry,updated_at) VALUES('null',?1,'Game','siglus','Scene.pck','now')",[ROOT_ID]).is_err());
+            rows
+        };
+        drop(database);
+        let database = Database::open(&path).unwrap();
+        let c = database.acquire().unwrap();
+        for (id, short_id) in original {
+            assert_eq!(
+                c.query_row("SELECT short_id FROM games WHERE id=?1", [id], |r| r
+                    .get::<_, String>(0))
+                    .unwrap(),
+                short_id
+            );
+        }
+        drop(c);
+        drop(database);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

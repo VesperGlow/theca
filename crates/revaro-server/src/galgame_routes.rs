@@ -23,6 +23,7 @@ pub fn routes() -> Router<Arc<AppState>> {
             "/g/{token}/{*unknown}",
             get(|| async { ApiError::not_found("game endpoint not found") }),
         )
+        .merge(private_routes())
         .route("/galgame/{*asset}", get(asset))
         .layer(axum::middleware::from_fn(isolation))
 }
@@ -179,7 +180,7 @@ async fn asset(
     static_response(state, &asset, method, headers).await
 }
 
-async fn static_response(
+pub(crate) async fn static_response(
     state: Arc<AppState>,
     asset: &str,
     method: Method,
@@ -245,6 +246,99 @@ async fn isolation(request: axum::extract::Request, next: axum::middleware::Next
         );
     }
     response
+}
+
+// Library launches share the exact player assets and data contracts, with a session
+// on every request. They never create or modify a public share.
+fn private_routes() -> Router<Arc<AppState>> {
+    Router::new()
+        .route("/p/{id}", get(library_player))
+        .route("/p/{id}/", get(library_player))
+        .route("/p/{id}/manifest", get(library_manifest))
+        .route("/p/{id}/index", get(library_index))
+        .route("/p/{id}/archive", get(library_archive))
+        .route(
+            "/p/{id}/{*unknown}",
+            get(|| async { ApiError::not_found("game endpoint not found") }),
+        )
+}
+async fn library_player(
+    State(s): State<Arc<AppState>>,
+    _u: crate::auth::AuthUser,
+    Path(id): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (g, _) = crate::game_library::lookup_short(&s, id).await?;
+    static_response(s, &format!("{}/index.html", g.engine), method, headers).await
+}
+async fn library_metadata(s: &Arc<AppState>, id: String) -> Result<serde_json::Value, ApiError> {
+    let (g, f) = crate::game_library::lookup_short(s, id.clone()).await?;
+    let space = revaro_core::keys::sha256_hex(format!("{}:{}", f.id, f.object_key).as_bytes());
+    let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive")});
+    if f.kind == revaro_core::model::FileKind::Directory {
+        let files = crate::game_library::directory_files(s, f.id).await?;
+        meta["directory"] = serde_json::Value::Bool(true);
+        meta["entries"]=serde_json::Value::Array(files.into_iter().map(|(path,f)|serde_json::json!({"path":path,"size":f.size,"packed":f.size,"offset":0,"method":0,"crc":null,"url":format!("/api/library/games/{}/resources/{}",g.id,f.id)})).collect());
+    }
+    Ok(meta)
+}
+async fn library_manifest(
+    State(s): State<Arc<AppState>>,
+    _u: crate::auth::AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    library_metadata(&s, id).await.map(Json)
+}
+async fn library_index(
+    State(s): State<Arc<AppState>>,
+    _u: crate::auth::AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let mut meta = library_metadata(&s, id.clone()).await?;
+    if meta.get("entries").is_none() {
+        let (_, file) = crate::game_library::lookup_short(&s, id).await?;
+        meta["entries"] =
+            serde_json::to_value(crate::game_entries::archive_index(&s, &file).await?)
+                .map_err(|_| ApiError::internal("游戏索引编码失败"))?;
+    }
+    Ok(Json(meta))
+}
+async fn library_archive(
+    State(s): State<Arc<AppState>>,
+    _u: crate::auth::AuthUser,
+    Path(id): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let (_, file) = crate::game_library::lookup_short(&s, id).await?;
+    if file.kind != revaro_core::model::FileKind::File {
+        return Err(ApiError::not_found("目录游戏通过资源接口读取"));
+    }
+    if method != Method::HEAD && !headers.contains_key(header::RANGE) {
+        return Err(ApiError::bad_request("game resources require HTTP Range"));
+    }
+    let permit = s
+        .share_slots
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| ApiError::too_many_requests("game resource transfers busy"))?;
+    let mut response = crate::file_routes::serve_file(s, file, false, headers).await?;
+    if method != Method::HEAD && response.status() == StatusCode::OK {
+        return Err(ApiError::new(412, "Range was not honored; reload the game"));
+    }
+    if !response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|v| v.as_bytes().starts_with(b"multipart/byteranges"))
+    {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+    }
+    let body = std::mem::replace(response.body_mut(), Body::empty());
+    *response.body_mut() = crate::transfer::hold_permit(body, permit);
+    Ok(response)
 }
 
 #[cfg(test)]

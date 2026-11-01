@@ -199,7 +199,7 @@ export async function navigate(page: Page, name: string, preserveScroll = false)
   }
   const mobile = (page.viewportSize()?.width || 1280) <= 850
   const nav = page.getByRole('navigation', { name: mobile ? '移动端导航' : '主导航', exact: true })
-  if (['书籍', '音乐', '图片', '视频'].includes(name)) {
+  if (['书籍', '音乐', '图片', '视频', 'Galgame'].includes(name)) {
     const trigger = nav.getByLabel('内容库', { exact: true })
     // Native details.open changes before the asynchronous toggle/ARIA update.
     // Reading stale ARIA here can close an open menu or click a hidden link.

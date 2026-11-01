@@ -63,6 +63,8 @@ impl ConfigError {
 pub struct Config {
     /// Listen address, in Go's `:8080` or a full `host:port` form.
     pub addr: String,
+    /// Optional loopback-only listener for local upload automation.
+    pub local_addr: Option<SocketAddr>,
     /// Root of the persistent database and configuration directory.
     pub data_dir: PathBuf,
     /// Root of the persistent local object store.
@@ -229,8 +231,27 @@ impl Config {
             _ => Vec::new(),
         };
 
+        let local_addr = match lookup("APP_LOCAL_ADDR") {
+            Some(raw) if !raw.trim().is_empty() => {
+                let parsed = raw.trim().parse::<SocketAddr>().map_err(|_| {
+                    ConfigError::new(format!(
+                        "APP_LOCAL_ADDR {:?} is not a valid listen address",
+                        raw
+                    ))
+                })?;
+                if !parsed.ip().is_loopback() {
+                    return Err(ConfigError::new(
+                        "APP_LOCAL_ADDR must use a loopback address",
+                    ));
+                }
+                Some(parsed)
+            }
+            _ => None,
+        };
+
         Ok(Self {
             addr: value("APP_ADDR", DEFAULT_ADDR),
+            local_addr,
             data_dir,
             objects_dir: PathBuf::from(value("APP_OBJECTS_DIR", DEFAULT_OBJECTS_DIR)),
             caches_dir: PathBuf::from(caches_dir_raw),
@@ -285,14 +306,21 @@ impl Config {
             ))
         })
     }
+
+    /// The optional loopback-only upload listener.
+    #[must_use]
+    pub fn local_listen_addr(&self) -> Option<SocketAddr> {
+        self.local_addr
+    }
 }
 
 impl fmt::Display for Config {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "addr={} data={} objects={} work={} web={} base_url={} secure_cookie={}",
+            "addr={} local_addr={:?} data={} objects={} work={} web={} base_url={} secure_cookie={}",
             self.addr,
+            self.local_addr,
             self.data_dir.display(),
             self.objects_dir.display(),
             self.caches_dir.display(),
@@ -566,6 +594,7 @@ mod tests {
     fn listen_address_accepts_the_bare_port_form() {
         let config = config_from(&[]).unwrap();
         assert_eq!(config.listen_addr().unwrap().to_string(), "127.0.0.1:8080");
+        assert_eq!(config.local_listen_addr(), None);
         let bare = config_from(&[("APP_ADDR", ":8080")]).unwrap();
         assert_eq!(bare.listen_addr().unwrap().to_string(), "0.0.0.0:8080");
         let explicit = config_from(&[("APP_ADDR", "127.0.0.1:9000")]).unwrap();
@@ -575,6 +604,19 @@ mod tests {
         );
         let broken = config_from(&[("APP_ADDR", "not-an-address")]).unwrap();
         assert!(broken.listen_addr().is_err());
+    }
+
+    #[test]
+    fn local_upload_address_is_loopback_only() {
+        let config = config_from(&[("APP_LOCAL_ADDR", "127.0.0.1:8081")]).unwrap();
+        assert_eq!(
+            config.local_listen_addr().unwrap().to_string(),
+            "127.0.0.1:8081"
+        );
+        let ipv6 = config_from(&[("APP_LOCAL_ADDR", "[::1]:8081")]).unwrap();
+        assert_eq!(ipv6.local_listen_addr().unwrap().to_string(), "[::1]:8081");
+        assert!(config_from(&[("APP_LOCAL_ADDR", "0.0.0.0:8081")]).is_err());
+        assert!(config_from(&[("APP_LOCAL_ADDR", "not-an-address")]).is_err());
     }
 
     #[test]

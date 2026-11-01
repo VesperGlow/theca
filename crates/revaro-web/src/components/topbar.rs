@@ -217,7 +217,7 @@ pub fn AppTopbar(
                         class:expanded=move || search_open.get()
                         style=move || format!("--search-width:{}px", search_width.get())>
                         <form class="search-surface" role="search" aria-label=move || match page.get() {
-                            LibraryPage::Books => "书籍搜索", LibraryPage::Music => "歌曲搜索", LibraryPage::Gallery => "图片搜索", LibraryPage::Videos => "视频搜索", _ => "文件搜索",
+                            LibraryPage::Games => "Galgame 搜索", LibraryPage::Books => "书籍搜索", LibraryPage::Music => "歌曲搜索", LibraryPage::Gallery => "图片搜索", LibraryPage::Videos => "视频搜索", _ => "文件搜索",
                         } on:submit=move |ev: leptos::ev::SubmitEvent| {
                             ev.prevent_default();
                             if search_open.get_untracked() {
@@ -227,9 +227,9 @@ pub fn AppTopbar(
                             <span node_ref=search_measure class="search-measure" aria-hidden="true"></span>
                             <div id="topbar-search-fields" class="search-fields" aria-hidden=move || (!search_open.get()).to_string()>
                                 <input node_ref=search_input type="search" aria-label=move || match page.get() {
-                                    LibraryPage::Books => "搜索书籍", LibraryPage::Music => "搜索歌曲", LibraryPage::Gallery => "搜索图片", LibraryPage::Videos => "搜索视频", _ => "搜索文件名",
+                                    LibraryPage::Games => "搜索游戏", LibraryPage::Books => "搜索书籍", LibraryPage::Music => "搜索歌曲", LibraryPage::Gallery => "搜索图片", LibraryPage::Videos => "搜索视频", _ => "搜索文件名",
                                 } placeholder=move || match page.get() {
-                                    LibraryPage::Books => "搜索书籍…", LibraryPage::Music => "搜索歌曲…", LibraryPage::Gallery => "搜索图片…", LibraryPage::Videos => "搜索视频…", _ => "搜索文件…",
+                                    LibraryPage::Games => "搜索游戏…", LibraryPage::Books => "搜索书籍…", LibraryPage::Music => "搜索歌曲…", LibraryPage::Gallery => "搜索图片…", LibraryPage::Videos => "搜索视频…", _ => "搜索文件…",
                                 } prop:disabled=move || !search_open.get()
                                     prop:value=move || if page.get() == LibraryPage::Files { search_text.get() } else { library_search.text.get() }
                                     on:input=move |ev| {
@@ -302,14 +302,14 @@ pub fn AppNavigation(
             aria-label=if mobile { "移动端导航" } else { "主导航" }>
             <NavigationLink page=page on_navigate=on_navigate destination=LibraryPage::Home />
             <NavigationLink page=page on_navigate=on_navigate destination=LibraryPage::Files />
-            <div class="library-navigation-menu" class:active=move || matches!(page.get(), LibraryPage::Books | LibraryPage::Music | LibraryPage::Gallery | LibraryPage::Videos)>
+            <div class="library-navigation-menu" class:active=move || matches!(page.get(), LibraryPage::Books | LibraryPage::Music | LibraryPage::Gallery | LibraryPage::Videos | LibraryPage::Games)>
                 <ActionMenu label="内容库".to_owned() icon=MenuIcon::Menu sheet=true
                     context=Signal::derive(move || page.get().path().to_owned())
                     panel_class="library-navigation-menu-panel">
                     <header class="topbar-menu-heading"><h2>"内容库"</h2>
                         <button class="topbar-menu-close" type="button" aria-label="关闭内容库菜单" data-close-menu="true">{icons::x()}</button>
                     </header>
-                    <For each=|| [LibraryPage::Books, LibraryPage::Music, LibraryPage::Gallery, LibraryPage::Videos]
+                    <For each=|| [LibraryPage::Books, LibraryPage::Music, LibraryPage::Gallery, LibraryPage::Videos, LibraryPage::Games]
                         key=|destination| destination.path() children=move |destination| view! {
                             <NavigationLink page=page on_navigate=on_navigate destination=destination menu=true />
                         } />
@@ -348,6 +348,7 @@ fn NavigationLink(
                 LibraryPage::Music => icons::music_2().into_any(),
                 LibraryPage::Gallery => icons::image().into_any(),
                 LibraryPage::Videos => icons::video().into_any(),
+                LibraryPage::Games => icons::play().into_any(),
                 LibraryPage::Files => icons::folder().into_any(),
                 LibraryPage::Trash => icons::trash().into_any(),
             }}{menu.then(|| view! { <span>{label}</span> })}</a>

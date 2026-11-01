@@ -26,6 +26,10 @@ pub async fn serve(
     request_headers: HeaderMap,
     uri: Uri,
 ) -> Response {
+    // Removed player links must not fall through to a successful SPA shell.
+    if uri.path() == "/play" || uri.path().starts_with("/play/") {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    }
     let Some(relative) = safe_relative_path(uri.path()) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };

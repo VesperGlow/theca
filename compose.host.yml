@@ -11,6 +11,7 @@ services:
       APP_CACHES_DIR: /caches
       APP_WEB_DIR: /opt/revaro/web
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:${APP_PORT:-8080}}"
+      APP_LOCAL_ADDR: "${APP_LOCAL_ADDR:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-}"
       ADMIN_USERNAME: "${ADMIN_USERNAME:-admin}"
       ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"

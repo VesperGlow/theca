@@ -170,7 +170,10 @@ pub fn ContentShell(
         selection.clear();
     });
     Effect::new(move |_| {
-        if !loading.get() && !page.get().is_file_workspace() && page.get() != LibraryPage::Home {
+        if !loading.get()
+            && !page.get().is_file_workspace()
+            && !matches!(page.get(), LibraryPage::Home | LibraryPage::Games)
+        {
             selection.set_library_items(items.with(|list| {
                 list.iter()
                     .flat_map(LibraryItem::selectable_files)
@@ -307,7 +310,7 @@ pub fn ContentShell(
         pending_scroll,
         Signal::derive(move || {
             !page.get().is_file_workspace()
-                && page.get() != LibraryPage::Home
+                && !matches!(page.get(), LibraryPage::Home | LibraryPage::Games)
                 && reader.get().is_none()
                 && image.get().is_none()
                 && !loading.get()
@@ -572,7 +575,8 @@ pub fn ContentShell(
                     <UploadProgress controller=upload_controller />
                 }
             })}
-            <Show when=move ||!page.get().is_file_workspace() fallback=|| ()>
+            <Show when=move ||page.get()==LibraryPage::Games><super::game_library::GameLibrary query=query on_unauthorized=logout /></Show>
+            <Show when=move ||!page.get().is_file_workspace() && page.get()!=LibraryPage::Games fallback=|| ()>
                 <main class="library-main" on:click=move |event| selection.exit_from_blank(event)>
                     <Show when=move ||selected_stack.get().is_empty() fallback=|| ()>
                         {move || selection.actions.get().map(|actions| view! { <BatchActionBar selection=selection actions=actions /> })}

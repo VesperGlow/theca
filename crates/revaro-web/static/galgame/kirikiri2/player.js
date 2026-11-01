@@ -354,9 +354,10 @@ var gameFileReady = false;
         var searchUrlParams = new URLSearchParams(window.location.search);
         var urlParams = searchUrlParams;
         var xp3Url = null;
-        var gameZipUrl = window.REVARO_GAME.archive;
+        var gameZipUrl = window.REVARO_GAME.directory ? null : window.REVARO_GAME.archive;
         var webdavUrl = null;
         var entryXp3 = window.REVARO_GAME.entry;
+        // Revaro archive endpoints require Range; never select the whole-ZIP loader.
         var loadMode = 'lazy';
         var webdavWrite = normalizeBooleanUrlParam(
             urlParams.get('webdavWrite'), false, 'webdavWrite');
@@ -1136,7 +1137,7 @@ var gameFileReady = false;
                                 etag: archiveETag || undefined
                             });
                             console.log('[vlfs] remote zip index mounted: ' + url +
-                                        ', ' + size + ' bytes, loadMode=lazy');
+                                        ', ' + size + ' bytes, loadMode=' + loadMode);
                         } catch (rangeError) {
                             throw rangeError;
                         }
@@ -1161,7 +1162,7 @@ var gameFileReady = false;
                         });
                         console.log('[vlfs] remote zip blob: ' +
                             fallback.blob.size +
-                            ' bytes, loadMode=lazy (Range unavailable)');
+                            ' bytes, loadMode=' + loadMode + ' (Range unavailable)');
                     }
                 }
                 console.log('[vlfs] zip registered: ' + reg.paths.length + ' entries, ' +
@@ -1199,7 +1200,21 @@ var gameFileReady = false;
             }
         }
 
-        if (webdavUrl) {
+        if (window.REVARO_GAME.directory) {
+            autoSelectSpace().then(async function() {
+                await vlfsReady;
+                var paths = [];
+                for (var file of window.REVARO_GAME.entries) {
+                    var path = '/' + file.path;
+                    VLFS.registerRemote(path, file.url, file.size, true);
+                    if (/\.xp3$/i.test(path)) paths.push(path);
+                }
+                var entry = paths.find(function(p) { return p.slice(1) === entryXp3; });
+                if (!entry) throw new Error('入口 XP3 不存在：' + entryXp3);
+                Module._startupXp3Path = entry;
+                startGame();
+            }).catch(failGame);
+        } else if (webdavUrl) {
             autoSelectSpace().then(function() {
                 fetchWebDavGame(webdavUrl, entryXp3);
             });

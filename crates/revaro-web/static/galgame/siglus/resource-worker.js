@@ -18,7 +18,7 @@ self.onmessage = async ({ data: task }) => {
         const result = method === 0 ? bytes : fflate.inflateSync(bytes, { out: new Uint8Array(size) });
         let checksum = -1;
         for (let i = 0; i < result.length; i++) checksum = (checksum >>> 8) ^ crcTable[(checksum ^ result[i]) & 255];
-        if (result.length !== size || ((checksum ^ -1) >>> 0) !== crc) throw Error('Prefetch size/CRC mismatch');
+        if (result.length !== size || (crc != null && ((checksum ^ -1) >>> 0) !== crc)) throw Error('Prefetch size/CRC mismatch');
         self.postMessage({ id, bytes: result }, [result.buffer]);
     } catch (error) { self.postMessage({ id, error: error.message }); }
 };
