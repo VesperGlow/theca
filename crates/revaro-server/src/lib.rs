@@ -52,3 +52,4 @@ pub mod galgame_routes;
 mod game_entries;
 mod game_ids;
 pub mod game_library;
+pub mod game_save_routes;

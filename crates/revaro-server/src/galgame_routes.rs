@@ -108,7 +108,8 @@ async fn manifest(
     );
     Ok(Json(serde_json::json!({
         "engine": game.engine, "entry": game.entry, "name": game.file.name, "key_config": game.key_config,
-        "archive": format!("/g/{token}/archive"), "save_space": format!("revaro-{space}")
+        "archive": format!("/g/{token}/archive"), "save_space": format!("revaro-{space}"),
+        "cloud_saves": false
     })))
 }
 
@@ -128,6 +129,7 @@ async fn index(
         "entry": game.entry,
         "name": game.file.name,
         "save_space": format!("revaro-{}", revaro_core::keys::sha256_hex(format!("{}:{}", game.file.id, game.file.object_key).as_bytes())),
+        "cloud_saves": false,
         "entries": entries,
         "key_config": game.key_config,
     })))
@@ -190,6 +192,7 @@ pub(crate) async fn static_response(
     if !matches!(
         asset,
         "bootstrap.js"
+            | "cloud-saves.js"
             | "kirikiri2/index.html"
             | "kirikiri2/player.js"
             | "kirikiri2/input.js"
@@ -275,7 +278,7 @@ async fn library_player(
 async fn library_metadata(s: &Arc<AppState>, id: String) -> Result<serde_json::Value, ApiError> {
     let (g, f) = crate::game_library::lookup_short(s, id.clone()).await?;
     let space = revaro_core::keys::sha256_hex(format!("{}:{}", f.id, f.object_key).as_bytes());
-    let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive")});
+    let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
     if f.kind == revaro_core::model::FileKind::Directory {
         let files = crate::game_library::directory_files(s, f.id).await?;
         meta["directory"] = serde_json::Value::Bool(true);

@@ -140,6 +140,7 @@ fn api() -> Router<Arc<AppState>> {
         .merge(crate::listing_routes::routes())
         .merge(crate::library_routes::routes())
         .merge(crate::game_library::routes())
+        .merge(crate::game_save_routes::routes())
         .merge(crate::version_routes::routes())
         .merge(crate::system_routes::routes())
         .merge(crate::media_routes::routes())

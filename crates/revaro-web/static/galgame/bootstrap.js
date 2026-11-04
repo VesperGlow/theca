@@ -44,6 +44,7 @@
         const game = await response.json();
         window.REVARO_GAME = Object.freeze(game);
         document.title = `${game.name} · Revaro`;
+        await script('/galgame/cloud-saves.js');
         for (const asset of ['jszip.min.js', 'vlfs.js', 'early.js', 'uniforms.js', 'player.js', 'input.js', 'index.js']) {
             await script(`/galgame/kirikiri2/${asset}`);
         }

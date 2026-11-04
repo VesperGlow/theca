@@ -37,6 +37,7 @@ const voicePackLimit = 64 * 1024 * 1024;
 let meta;
 let db;
 let profile;
+let cloudSaves;
 let failed = false;
 let engineError = '';
 // Browsers suspend automatically created audio contexts until the first gesture.
@@ -470,11 +471,15 @@ globalThis.gameFsWrite = (path, bytes) => {
     transaction.objectStore('files').put(value, key);
     transaction.oncomplete = () => record(siglusProbe.saveWrites, { path: key, size: value.length });
     transaction.onerror = () => fail('无法保存浏览器存档，请检查浏览器存储空间。');
+    if (cloudSaves) cloudSaves.queueWrite(key, value);
 };
 globalThis.gameFsRemove = path => {
     const key = norm(path);
     overlay.delete(key);
-    db.transaction('files', 'readwrite').objectStore('files').delete(key);
+    // Keep the IndexedDB copy until the server acknowledges the delete; a
+    // failed request must never turn a local save into data loss.
+    if (cloudSaves) cloudSaves.queueDelete(key);
+    else db.transaction('files', 'readwrite').objectStore('files').delete(key);
 };
 function openDb() {
     return new Promise((resolve, reject) => {
@@ -537,6 +542,36 @@ async function start() {
             };
             request.onerror = () => reject(request.error);
         });
+        if (globalThis.RevaroCloudSaves) {
+            cloudSaves = globalThis.RevaroCloudSaves.create({
+                meta,
+                listLocal: () => new Promise(resolve => {
+                    const request = db.transaction('files').objectStore('files').openCursor();
+                    const result = [];
+                    request.onsuccess = () => {
+                        const cursor = request.result;
+                        if (cursor) {
+                            if (!String(cursor.key).startsWith('__revaro_conflicts/')) result.push({ path: cursor.key, data: new Uint8Array(cursor.value) });
+                            cursor.continue();
+                        }
+                        else resolve(result);
+                    };
+                    request.onerror = () => resolve(result);
+                }),
+                writeLocal: async (path, value) => {
+                    const key = norm(path), data = new Uint8Array(value);
+                    overlay.set(key, data); indexChildren(key);
+                    await new Promise(resolve => {
+                        const transaction = db.transaction('files', 'readwrite');
+                        transaction.objectStore('files').put(data, key);
+                        transaction.oncomplete = transaction.onerror = transaction.onabort = resolve;
+                    });
+                },
+                removeLocal: async path => db.transaction('files', 'readwrite').objectStore('files').delete(norm(path)),
+            });
+            globalThis.__revaroCloud = cloudSaves;
+            await cloudSaves.restore();
+        }
         // A configured key overrides any previously generated key in IndexedDB.
         if (meta.key_config) {
             overlay.set('key.toml', new TextEncoder().encode(meta.key_config));

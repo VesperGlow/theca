@@ -172,6 +172,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "024_temporary_download_links.sql",
         sql: include_str!("../migrations/024_temporary_download_links.sql"),
     },
+    Migration {
+        version: 25,
+        name: "025_galgame_cloud_saves.sql",
+        sql: include_str!("../migrations/025_galgame_cloud_saves.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.

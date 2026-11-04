@@ -138,8 +138,11 @@ var gameFileReady = false;
             if (isSavePath && webdavContext && webdavContext.writeEnabled) {
                 queueWebDavSaveWrite(path, data);
             }
+            if (Module._saveSpaceId && isSavePath && cloudSaves) cloudSaves.queueWrite(path, data);
             if (!Module._hostDirHandle) {
-                if (Module._saveSpaceId && isSavePath) idbSaveFile(path, data);
+                if (Module._saveSpaceId && isSavePath) {
+                    idbSaveFile(path, data);
+                }
                 return;
             }
             var dirHandle = Module._hostDirHandle;
@@ -172,6 +175,7 @@ var gameFileReady = false;
                 webdavContext.writeEnabled) {
                 queueWebDavSaveDelete(path);
             }
+            if (cloudSaves && isSaveStoragePath(path)) cloudSaves.queueDelete(path);
         };
 
         // Keep native dialog behavior, but mirror alert/confirm content
@@ -478,6 +482,7 @@ var gameFileReady = false;
         // --- IndexedDB save space persistence ---
         var IDB_PREFIX = 'krkr2-space-';
         var currentIdb = null;
+        var cloudSaves = null;
 
         function idbOpen(spaceId) {
             return new Promise(function(resolve, reject) {
@@ -492,7 +497,7 @@ var gameFileReady = false;
             if (!currentIdb) return;
             try {
                 var tx = currentIdb.transaction('files', 'readwrite');
-                tx.objectStore('files').put(new Uint8Array(data), path);
+                tx.objectStore('files').put(new Uint8Array(data), '/' + String(path).replace(/^\/+/, ''));
             } catch (e) { console.warn('[IDB] save failed:', path, e); }
         }
 
@@ -501,16 +506,17 @@ var gameFileReady = false;
             return new Promise(function(resolve) {
                 var tx = currentIdb.transaction('files', 'readonly');
                 var store = tx.objectStore('files');
-                var results = [];
+                var normalized = new Map();
                 var cursorReq = store.openCursor();
                 cursorReq.onsuccess = function(e) {
                     var cursor = e.target.result;
                     if (cursor) {
-                        results.push({ path: cursor.key, data: cursor.value });
+                        var normalizedPath = '/' + String(cursor.key).replace(/^\/+/, '');
+                        normalized.set(normalizedPath, { path: normalizedPath, data: cursor.value });
                         cursor.continue();
-                    } else { resolve(results); }
+                    } else { resolve(Array.from(normalized.values())); }
                 };
-                cursorReq.onerror = function() { resolve(results); };
+                cursorReq.onerror = function() { resolve(Array.from(normalized.values())); };
             });
         }
 
@@ -577,6 +583,7 @@ var gameFileReady = false;
             if (files.length === 0) return;
             await waitForFS();
             for (var i = 0; i < files.length; i++) {
+                if (String(files[i].path).replace(/^\/+/, '').indexOf('__revaro_conflicts/') === 0) continue;
                 // MEMFS 镜像（遗留 fopen 读）+ VLFS overlay（引擎读流优先走 VLFS）
                 writeFileToFS(files[i].path, files[i].data);
                 VLFS.registerOverlayFile(files[i].path, new Uint8Array(files[i].data));
@@ -851,6 +858,7 @@ var gameFileReady = false;
             statusElement.textContent = 'Restoring saves...';
             try {
                 await fsReady;
+                if (cloudSaves) await cloudSaves.restore();
                 await idbRestoreSaves();
                 applyRendererPreferenceFromUrl();
                 gameFileReady = true;
@@ -1195,6 +1203,26 @@ var gameFileReady = false;
         async function autoSelectSpace() {
             Module._saveSpaceId = window.REVARO_GAME.save_space;
             await idbOpen(Module._saveSpaceId);
+            if (window.RevaroCloudSaves) {
+                cloudSaves = window.RevaroCloudSaves.create({
+                    meta: window.REVARO_GAME,
+                    listLocal: async function() { return (await idbLoadAll()).filter(function(item) { return String(item.path).replace(/^\/+/, '').indexOf('__revaro_conflicts/') !== 0; }); },
+                    writeLocal: function(path, data) {
+                        return new Promise(function(resolve) {
+                            if (!currentIdb) return resolve();
+                            try {
+                                var transaction = currentIdb.transaction('files', 'readwrite');
+                                transaction.objectStore('files').put(new Uint8Array(data), '/' + String(path).replace(/^\/+/, ''));
+                                transaction.oncomplete = transaction.onerror = transaction.onabort = resolve;
+                            } catch (_) { resolve(); }
+                        });
+                    },
+                    removeLocal: async function(path) {
+                        if (currentIdb) currentIdb.transaction('files', 'readwrite').objectStore('files').delete('/' + String(path).replace(/^\/+/, ''));
+                    },
+                });
+                window.__revaroCloud = cloudSaves;
+            }
             if (navigator.storage && navigator.storage.persist) {
                 navigator.storage.persist().catch(function() {});
             }

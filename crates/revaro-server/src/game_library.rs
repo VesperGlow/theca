@@ -261,12 +261,24 @@ async fn remove(
     _u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    s.db.call_api(move |c| {
-        c.execute("DELETE FROM games WHERE id=?1", [id])
-            .map_err(db)?;
-        Ok(())
-    })
-    .await?;
+    // Remove the metadata first. Save rows have cleanup triggers, so an object
+    // storage outage cannot make a deleted game point at missing progress.
+    let deleted =
+        s.db.call_api({
+            let key = id.clone();
+            move |c| {
+                let count = c
+                    .execute("DELETE FROM games WHERE id=?1", [key])
+                    .map_err(db)?;
+                Ok(count)
+            }
+        })
+        .await?;
+    if deleted > 0
+        && let Err(error) = crate::game_save_routes::purge_game_saves(&s, &id).await
+    {
+        tracing::error!(%error, game_id = %id, "game save purge deferred to cleanup queue");
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 async fn cover(
