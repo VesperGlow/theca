@@ -167,6 +167,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "023_game_short_ids.sql",
         sql: include_str!("../migrations/023_game_short_ids.sql"),
     },
+    Migration {
+        version: 24,
+        name: "024_temporary_download_links.sql",
+        sql: include_str!("../migrations/024_temporary_download_links.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.
@@ -903,6 +908,7 @@ mod tests {
             "sessions",
             "settings",
             "shares",
+            "temporary_download_links",
             "upload_parts",
             "uploads",
         ] {

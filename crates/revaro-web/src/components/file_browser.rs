@@ -54,6 +54,7 @@ use super::reader::ReaderView;
 use super::selection::{SelectionCheckbox, SelectionMode};
 use super::selection_toolbar::{BatchActionBar, SelectionActions};
 use super::share::ShareDialog;
+use super::temporary_link::TemporaryLinkDialog;
 use super::topbar::TopbarActions;
 use super::transfer::{TransferDialog, TransferMode};
 use super::uploads::{UploadController, UploadRefresh, UploadSurface};
@@ -236,6 +237,16 @@ pub fn FileBrowser(
     let share_busy = RwSignal::new(false);
     let share_error = RwSignal::new(String::new());
     let share_copied = RwSignal::new(false);
+    let temporary_file = RwSignal::new(None::<File>);
+    let temporary_sequence = RwSignal::new(0_u64);
+    let temporary_active = RwSignal::new(false);
+    let temporary_url = RwSignal::new(String::new());
+    let temporary_created_at = RwSignal::new(String::new());
+    let temporary_expires_at = RwSignal::new(String::new());
+    let temporary_expiry = RwSignal::new("86400".to_owned());
+    let temporary_busy = RwSignal::new(false);
+    let temporary_error = RwSignal::new(String::new());
+    let temporary_copied = RwSignal::new(false);
     let reader_file = RwSignal::new(None::<File>);
     let editor_open = RwSignal::new(false);
     let editor_is_new = RwSignal::new(false);
@@ -478,6 +489,7 @@ pub fn FileBrowser(
                 || editor_open.get_untracked()
                 || transfer_open.get_untracked()
                 || share_file.get_untracked().is_some()
+                || temporary_file.get_untracked().is_some()
                 || account_open.get_untracked();
             if !already_open {
                 nav_actions.update(|actions| actions.push(NavAction::Overlay));
@@ -652,6 +664,137 @@ pub fn FileBrowser(
             share_copied.set(false);
         })
     };
+    let show_temporary_link = {
+        let on_logout = on_logout.clone();
+        let push_overlay = push_overlay.clone();
+        Callback::new(move |file: File| {
+            if file.kind != FileKind::File {
+                return;
+            }
+            push_overlay.run(());
+            let sequence = temporary_sequence.get_untracked().wrapping_add(1);
+            temporary_sequence.set(sequence);
+            let id = file.id.clone();
+            temporary_file.set(Some(file));
+            temporary_active.set(false);
+            temporary_url.set(String::new());
+            temporary_created_at.set(String::new());
+            temporary_expires_at.set(String::new());
+            temporary_error.set(String::new());
+            temporary_copied.set(false);
+            temporary_busy.set(true);
+            let logout = on_logout.clone();
+            leptos::task::spawn_local(async move {
+                match api::fetch_temporary_link(&id).await {
+                    Ok(status) if temporary_sequence.try_get_untracked() == Some(sequence) => {
+                        temporary_active.set(status.active);
+                        temporary_url.set(status.url.unwrap_or_default());
+                        temporary_created_at.set(
+                            status
+                                .created_at
+                                .map(|value| value.to_rfc3339())
+                                .unwrap_or_default(),
+                        );
+                        temporary_expires_at.set(
+                            status
+                                .expires_at
+                                .map(|value| value.to_rfc3339())
+                                .unwrap_or_default(),
+                        );
+                    }
+                    Err(error) if error.is_unauthorized() => logout.run(()),
+                    Err(error) => temporary_error.set(error.message),
+                    Ok(_) => {}
+                }
+                temporary_busy.set(false);
+            });
+        })
+    };
+    let create_temporary_link = {
+        let on_logout = on_logout.clone();
+        Callback::new(move |(): ()| {
+            let Some(file) = temporary_file.get_untracked() else {
+                return;
+            };
+            let sequence = temporary_sequence.get_untracked();
+            temporary_busy.set(true);
+            temporary_error.set(String::new());
+            temporary_copied.set(false);
+            let id = file.id;
+            let logout = on_logout.clone();
+            leptos::task::spawn_local(async move {
+                let expiry = temporary_expiry.get_untracked().parse::<i64>().ok();
+                match api::create_temporary_link(&id, expiry).await {
+                    Ok(status) if temporary_sequence.try_get_untracked() == Some(sequence) => {
+                        temporary_active.set(status.active);
+                        temporary_url.set(status.url.unwrap_or_default());
+                        temporary_created_at.set(
+                            status
+                                .created_at
+                                .map(|value| value.to_rfc3339())
+                                .unwrap_or_default(),
+                        );
+                        temporary_expires_at.set(
+                            status
+                                .expires_at
+                                .map(|value| value.to_rfc3339())
+                                .unwrap_or_default(),
+                        );
+                    }
+                    Err(error) if error.is_unauthorized() => logout.run(()),
+                    Err(error) => temporary_error.set(error.message),
+                    Ok(_) => {}
+                }
+                temporary_busy.set(false);
+            });
+        })
+    };
+    let revoke_temporary_link = {
+        let on_logout = on_logout.clone();
+        Callback::new(move |(): ()| {
+            let Some(file) = temporary_file.get_untracked() else {
+                return;
+            };
+            temporary_busy.set(true);
+            let id = file.id;
+            let logout = on_logout.clone();
+            leptos::task::spawn_local(async move {
+                match api::revoke_temporary_link(&id).await {
+                    Ok(()) => {
+                        temporary_active.set(false);
+                        temporary_url.set(String::new());
+                        temporary_copied.set(false);
+                    }
+                    Err(error) if error.is_unauthorized() => logout.run(()),
+                    Err(error) => temporary_error.set(error.message),
+                }
+                temporary_busy.set(false);
+            });
+        })
+    };
+    let copy_temporary_link = Callback::new(move |(): ()| {
+        let value = temporary_url.get_untracked();
+        let Some(clipboard) = web_sys::window().map(|window| window.navigator().clipboard()) else {
+            temporary_error.set("复制失败，请手动选择链接复制".to_owned());
+            return;
+        };
+        let promise = clipboard.write_text(&value);
+        leptos::task::spawn_local(async move {
+            if wasm_bindgen_futures::JsFuture::from(promise).await.is_ok() {
+                temporary_copied.set(true);
+            } else {
+                temporary_error.set("复制失败，请手动选择链接复制".to_owned());
+            }
+        });
+    });
+    let close_temporary_link = Callback::new(move |(): ()| {
+        if request_overlay_close(nav_actions, history_suppressed) {
+            return;
+        }
+        temporary_file.set(None);
+        temporary_error.set(String::new());
+        temporary_copied.set(false);
+    });
     let uploads_for_cleanup = leptos::__reexports::send_wrapper::SendWrapper::new(uploads.clone());
     on_cleanup(move || uploads_for_cleanup.dispose());
 
@@ -1463,6 +1606,9 @@ pub fn FileBrowser(
                             transfer_targets.set(Vec::new());
                             transfer_error.set(String::new());
                             share_file.set(None);
+                            temporary_file.set(None);
+                            temporary_error.set(String::new());
+                            temporary_copied.set(false);
                             share_error.set(String::new());
                             share_copied.set(false);
                             account_open.set(false);
@@ -1532,6 +1678,7 @@ pub fn FileBrowser(
                 && !editor_open.get()
                 && !transfer_open.get()
                 && share_file.get().is_none()
+                && temporary_file.get().is_none()
                 && !account_open.get()
                 && dialog.get().is_none()
                 && shell_context.is_none_or(|c| !c.selection_overlay.get())
@@ -1561,6 +1708,7 @@ pub fn FileBrowser(
             }
         }),
         on_share: show_share,
+        on_temporary_link: show_temporary_link,
         on_download: Callback::new({
             let items = operation_items;
             let notify = notify.clone();
@@ -1883,6 +2031,25 @@ pub fn FileBrowser(
                         },
                     )
                 }}
+            </Show>
+            <Show when=move || temporary_file.get().is_some() fallback=|| ()>
+                {move || temporary_file.get().map_or_else(|| ().into_any(), |file| view! {
+                    <TemporaryLinkDialog
+                        file=file
+                        active=temporary_active
+                        url=temporary_url
+                        created_at=temporary_created_at
+                        expires_at=temporary_expires_at
+                        expiry=temporary_expiry
+                        busy=temporary_busy
+                        error=temporary_error
+                        copied=temporary_copied
+                        on_close=close_temporary_link.clone()
+                        on_copy=copy_temporary_link.clone()
+                        on_revoke=revoke_temporary_link.clone()
+                        on_create=create_temporary_link.clone()
+                    />
+                }.into_any())}
             </Show>
             <UploadSurface controller=upload_surface />
         </div>

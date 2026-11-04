@@ -30,6 +30,7 @@ pub struct SelectionActions {
     pub on_read: Callback<File>,
     pub on_download: Callback<()>,
     pub on_share: Callback<File>,
+    pub on_temporary_link: Callback<File>,
     pub on_feedback: Callback<Feedback>,
 }
 
@@ -55,6 +56,7 @@ pub fn BatchActionBar(selection: SelectionMode, actions: SelectionActions) -> im
         on_read: _,
         on_download,
         on_share,
+        on_temporary_link,
         on_feedback: _,
     } = actions;
     let selected_items = move || {
@@ -99,6 +101,7 @@ pub fn BatchActionBar(selection: SelectionMode, actions: SelectionActions) -> im
     let open = on_open;
     let download = on_download;
     let share = on_share;
+    let temporary_link = on_temporary_link;
 
     view! {
         <Show when=move || selection.enabled.get() && !selected_ids.get().is_empty() && visible.get() fallback=|| ()>
@@ -198,6 +201,13 @@ pub fn BatchActionBar(selection: SelectionMode, actions: SelectionActions) -> im
                                 }.into_any(),
                             )
                         }}
+                    </Show>
+                    <Show when=move || file_tools.get() && single_item().is_some_and(|item| item.kind == FileKind::File) fallback=|| ()>
+                        {move || single_item().map_or_else(|| ().into_any(), |item| view! {
+                            <button type="button" on:click=move |_| temporary_link.run(item.clone())>
+                                {download_icon()}<span>"生成临时直链"</span>
+                            </button>
+                        }.into_any())}
                     </Show>
                     <Show when=move || file_tools.get() && selected_count() == 1 fallback=|| ()>
                         <button type="button" on:click=move |_| rename.run(())>
@@ -382,6 +392,9 @@ fn MobileBatchActions(selection: SelectionMode, actions: SelectionActions) -> im
                     </Show>
                     <Show when=move || available.get().share fallback=|| ()>
                         <button type="button" data-close-menu="true" on:click=move |_| { if let Some(file) = single() { actions.on_share.run(file); } }>{share_icon()}<span>"分享"</span></button>
+                    </Show>
+                    <Show when=move || selected.get().len() == 1 && selected.get().first().is_some_and(|file| file.kind == FileKind::File) fallback=|| ()>
+                        <button type="button" data-close-menu="true" on:click=move |_| { if let Some(file) = single() { selection.exit(); actions.on_temporary_link.run(file); } }>{download_icon()}<span>"生成临时直链"</span></button>
                     </Show>
                     <Show when=move || available.get().rename fallback=|| ()>
                         <button type="button" data-close-menu="true" on:click=move |_| actions.on_rename.run(())>{rename_icon()}<span>"重命名"</span></button>

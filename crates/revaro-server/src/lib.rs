@@ -39,6 +39,7 @@ pub mod share_routes;
 pub mod state;
 pub mod storage;
 pub mod system_routes;
+pub mod temporary_download;
 pub mod transfer;
 pub mod upload_routes;
 pub mod version_routes;

@@ -285,6 +285,36 @@ pub mod files {
         /// Opaque, reusable token for the resumable archive download URL.
         pub token: String,
     }
+
+    /// `GET|POST|DELETE /api/files/{id}/temporary-link`.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    pub struct TemporaryDownloadLinkRequest {
+        /// Lifetime in seconds. The server accepts exactly one hour, one day,
+        /// or seven days; omitted values use the one-day default.
+        #[serde(default)]
+        pub expires_in_seconds: Option<i64>,
+    }
+
+    /// A temporary direct-download link.
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct TemporaryDownloadLink {
+        /// Whether the link can currently be used.
+        #[serde(default)]
+        pub active: bool,
+        /// Absolute URL, present while the link is active.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub url: Option<String>,
+        /// Creation time, present for an existing link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub created_at: Option<Timestamp>,
+        /// Expiration time, present for an existing link.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub expires_at: Option<Timestamp>,
+        /// Whether the link has been explicitly revoked.
+        #[serde(default)]
+        pub revoked: bool,
+    }
 }
 
 /// Upload payloads.

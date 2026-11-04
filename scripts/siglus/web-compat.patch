@@ -36,13 +36,70 @@ index 24af58e..1e72314 100644
 +++ b/crates/siglus_scene_vm/Cargo.toml
 @@ -71,6 +71,8 @@ android_logger = "0.14"
  winit = { workspace = true, features = ["android-game-activity"] }
- 
+
  [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 +serde_json = "1"
 +game_fs = { path = "../game_fs" }
  wgpu = { workspace = true, features = ["webgl"] }
  js-sys = "0.3"
  wasm-bindgen = "0.2"
+diff --git a/crates/siglus_scene_vm/src/assets/g00.rs b/crates/siglus_scene_vm/src/assets/g00.rs
+index f35db58..427e308 100644
+--- a/crates/siglus_scene_vm/src/assets/g00.rs
++++ b/crates/siglus_scene_vm/src/assets/g00.rs
+@@ -231,7 +231,15 @@ pub fn decode_g00(data: &[u8]) -> Result<DecodedG00> {
+             // calls get_cut_data_point() for every slot. The decompressed table
+             // can therefore leave later slots empty without changing PATNO numbering.
+             let mut frames: Vec<RgbaImage> = Vec::with_capacity(index_entries);
+-            let mut original_sizes = vec![(0, 0); index_entries];
++            // The outer G00 header is the stable canvas size used by the
++            // script-visible cut metadata.  Empty table slots are legal for
++            // animated albums (and linked/reused cuts can leave no new pixel
++            // payload), but a zero original size makes OBJECT.GET_SIZE_X/Y
++            // move a portrait to the bottom of the stage.  Seed every cut
++            // with the album canvas and replace it below when a cut carries
++            // its own full canvas dimensions.
++            let fallback_size = (width.max(1), height.max(1));
++            let mut original_sizes = vec![fallback_size; index_entries];
+             for i in 0..index_entries {
+                 if i >= debuf_entries {
+                     frames.push(transparent_missing_g00_cut());
+@@ -789,4 +797,35 @@ mod original_g00_layout_tests {
+         assert_eq!((image.center_x, image.center_y), (1, 0));
+         assert_eq!(image.rgba, vec![3, 2, 1, 4, 7, 6, 5, 8]);
+     }
++
++    #[test]
++    fn type2_empty_cut_keeps_album_canvas_size_for_queries() {
++        // A directory G00 may advertise more cuts than the decompressed
++        // offset table contains.  Keep PATNO slots stable and make their
++        // script-visible dimensions usable instead of returning 0x0.
++        let width = 32u16;
++        let height = 24u16;
++        let cut_count = 2u32;
++        let mut file = vec![2, width as u8, (width >> 8) as u8, height as u8, (height >> 8) as u8];
++        file.extend_from_slice(&cut_count.to_le_bytes());
++        file.extend(std::iter::repeat_n(0u8, cut_count as usize * 24));
++
++        // Decompressed table: one empty entry, leaving the second PATNO slot
++        // absent.  The decoder intentionally still creates both frames.
++        let mut decoded = Vec::new();
++        decoded.extend_from_slice(&1u32.to_le_bytes());
++        decoded.extend_from_slice(&0u32.to_le_bytes());
++        decoded.extend_from_slice(&0u32.to_le_bytes());
++        let mut compressed = vec![0xff];
++        compressed.extend_from_slice(&decoded[..8]);
++        compressed.push(0x0f);
++        compressed.extend_from_slice(&decoded[8..]);
++        file.extend_from_slice(&(compressed.len() as u32 + 8).to_le_bytes());
++        file.extend_from_slice(&(decoded.len() as u32).to_le_bytes());
++        file.extend_from_slice(&compressed);
++
++        let decoded = decode_g00(&file).unwrap();
++        assert_eq!(decoded.frames.len(), 2);
++        assert_eq!(decoded.original_sizes, vec![(32, 24), (32, 24)]);
++    }
+ }
 diff --git a/crates/siglus_scene_vm/src/audio/bgm.rs b/crates/siglus_scene_vm/src/audio/bgm.rs
 index 5801d80..b8d07b4 100644
 --- a/crates/siglus_scene_vm/src/audio/bgm.rs
@@ -545,7 +602,7 @@ index a7e1a9f..42d00e9 100644
 +    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 +    browser_tick: u64,
  }
- 
+
  impl std::fmt::Debug for MovieManager {
 @@ -534,6 +541,14 @@ impl MovieManager {
          for audio in self.wmv_audio_cache.values().flatten() {
@@ -561,7 +618,7 @@ index a7e1a9f..42d00e9 100644
 +        }
          stats
      }
- 
+
 @@ -555,6 +570,10 @@ impl MovieManager {
              playbacks: HashMap::new(),
              next_playback_id: 1,
@@ -572,7 +629,7 @@ index a7e1a9f..42d00e9 100644
 +            browser_tick: 0,
          }
      }
- 
+
 @@ -583,6 +602,12 @@ impl MovieManager {
          self.wmv_streams.clear();
          self.wmv_audio_tasks.clear();
@@ -714,10 +771,64 @@ index 7948872..a4776be 100644
      }
 
 diff --git a/crates/siglus_scene_vm/src/runtime/forms/stage.rs b/crates/siglus_scene_vm/src/runtime/forms/stage.rs
-index 469bbc9..87eb376 100644
+index 469bbc9..e563bb6 100644
 --- a/crates/siglus_scene_vm/src/runtime/forms/stage.rs
 +++ b/crates/siglus_scene_vm/src/runtime/forms/stage.rs
-@@ -11504,12 +11504,10 @@ fn dispatch_object_state_op(
+@@ -5255,14 +5255,10 @@ fn sample_object_pixel_component(
+         return 0;
+     };
+
+-    let Ok((path, _pct)) = crate::resource::find_g00_image_with_append_dir(
+-        ctx.images.project_dir(),
+-        &ctx.globals.append_dir,
+-        &file,
+-    ) else {
+-        return 0;
+-    };
+-    let Ok(id) = ctx.images.load_file(&path, cut_no as usize) else {
++    // Use the same loader as OBJECT.CREATE/PATNO.  A composed portrait is a
++    // descriptor (`base(...)|face(...)`), not a filesystem path, so resolving
++    // it through find_g00_image would silently make pixel queries return 0.
++    let Ok(id) = ctx.images.load_g00(&file, cut_no as u32) else {
+         return 0;
+     };
+     sample_image_component(ctx, &id, x, y, channel)
+@@ -11429,24 +11425,18 @@ fn dispatch_object_state_op(
+     if ctx.ids.obj_get_pat_cnt != 0 && op == ctx.ids.obj_get_pat_cnt {
+         // GET_PAT_CNT returns the available pattern count.
+         let mut cnt = 0i64;
+-        if let Some(name) = obj.file_name.as_deref()
+-            && let Ok((path, pct)) = crate::resource::find_g00_image_with_append_dir(
+-                ctx.images.project_dir(),
+-                &ctx.globals.append_dir,
+-                name,
+-            )
+-        {
+-            match pct {
+-                crate::resource::PctType::G00 => {
+-                    // Through the image cache: particle scripts ask every
+-                    // frame, and decoding the file each time dominated them.
+-                    if let Ok(id) = ctx.images.load_file(&path, 0) {
+-                        cnt = ctx.images.album_len(&id) as i64;
+-                    }
+-                }
+-                _ => {
++        if let Some(name) = obj.file_name.as_deref() {
++            // Composed G00 descriptors are synthetic single-cut textures.
++            // Let ImageManager validate/cache them rather than treating the
++            // descriptor as a literal filename.
++            if name.contains('|') {
++                if ctx.images.load_g00(name, 0).is_ok() {
+                     cnt = 1;
+                 }
++            } else if let Ok(id) = ctx.images.load_g00(name, 0) {
++                // Through the image cache: particle scripts ask every frame,
++                // and decoding the file each time dominated them.
++                cnt = ctx.images.album_len(&id) as i64;
+             }
+         }
+         ctx.stack.push(Value::Int(cnt));
+@@ -11504,12 +11494,10 @@ fn dispatch_object_state_op(
                              }
                          }
                      } else if let Some(name) = obj.file_name.as_deref()
@@ -734,7 +845,7 @@ index 469bbc9..87eb376 100644
                          && let Some((width, height)) = ctx.images.original_size(&id)
                      {
                          sx = width as i64;
-@@ -14283,6 +14281,9 @@ fn clear_mwnd_message_block_now(ctx: &mut CommandContext, stage_idx: i64, m: &mu
+@@ -14283,6 +14271,9 @@ fn clear_mwnd_message_block_now(ctx: &mut CommandContext, stage_idx: i64, m: &mu
      clear_mwnd_face_list(ctx, stage_idx, m);
      mwnd_clear_message_layout(m);
      m.name_text.clear();
@@ -744,7 +855,7 @@ index 469bbc9..87eb376 100644
      m.chara_color_mod = None;
      m.chara_moji_color = None;
      m.chara_shadow_color = None;
-@@ -15254,10 +15255,12 @@ fn dispatch_mwnd_item_op(
+@@ -15254,10 +15245,12 @@ fn dispatch_mwnd_item_op(
          }
          MwndOpKind::ClearName => {
              m.name_text.clear();
@@ -770,7 +881,7 @@ index d3726dc..989082d 100644
 +#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 +use game_fs as fs;
  use std::path::{Path, PathBuf};
- 
+
  use crate::assets::RgbaImage;
 @@ -2549,7 +2552,7 @@ fn write_msg_back(ctx: &CommandContext) {
          }
@@ -783,7 +894,7 @@ index d3726dc..989082d 100644
  }
 @@ -4039,12 +4042,24 @@ fn remove_game_file(path: &Path) {
  }
- 
+
  fn copy_game_file(src: &Path, dst: &Path) {
 +    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
      let _ = fs::copy(src, dst);
@@ -793,7 +904,7 @@ index d3726dc..989082d 100644
 +    }
      crate::resource::invalidate_game_path_cache(dst);
  }
- 
+
  fn rename_game_file(src: &Path, dst: &Path) {
 +    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
      let _ = fs::rename(src, dst);
@@ -843,7 +954,7 @@ index 436cca9..ca5afee 100644
 +    modal_mouse_releases: Vec<input::VmMouseButton>,
 +    modal_key_releases: Vec<input::VmKey>,
  }
- 
+
  /// Convert a high-resolution wall-clock interval into the integer-millisecond
 @@ -630,6 +633,13 @@ mod frame_clock_tests {
  }
@@ -883,7 +994,7 @@ index 436cca9..ca5afee 100644
 @@ -3594,6 +3611,20 @@ impl CommandContext {
      // Input bridge (platform event -> VM state)
      // ------------------------------------------------------------------
- 
+
 +    /// Focus loss cancels held input without generating an in-game release action.
 +    pub fn cancel_platform_input(&mut self) {
 +        self.input.clear_all();
@@ -903,7 +1014,7 @@ index 436cca9..ca5afee 100644
              || self.globals.syscom.menu_open
 @@ -3610,10 +3641,14 @@ impl CommandContext {
      }
- 
+
      pub fn on_key_down(&mut self, k: input::VmKey) {
 +        if self.modal_key_releases.contains(&k) { return; }
          if self.handle_system_messagebox_key(k) {
@@ -918,7 +1029,7 @@ index 436cca9..ca5afee 100644
          self.cancel_pending_editbox_composition();
 @@ -3722,6 +3757,14 @@ impl CommandContext {
      }
- 
+
      pub fn on_key_up(&mut self, k: input::VmKey) {
 +        if let Some(index) = self.modal_key_releases.iter().position(|key| *key == k) {
 +            self.modal_key_releases.swap_remove(index);

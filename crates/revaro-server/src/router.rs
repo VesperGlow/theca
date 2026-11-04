@@ -28,6 +28,7 @@ pub fn build(state: Arc<AppState>) -> Router {
         // The public share table is deliberately outside `/api`: it is reached
         // with a URL-borne token and must not require a session.
         .merge(crate::file_routes::public_routes())
+        .merge(crate::temporary_download::public_routes())
         .merge(crate::galgame_routes::routes())
         .nest("/api", api())
         .fallback(web::serve)
@@ -134,6 +135,7 @@ fn api() -> Router<Arc<AppState>> {
         .merge(crate::auth_routes::routes())
         .merge(crate::batch_download::routes())
         .merge(crate::file_routes::routes())
+        .merge(crate::temporary_download::routes())
         .merge(crate::share_routes::routes())
         .merge(crate::listing_routes::routes())
         .merge(crate::library_routes::routes())

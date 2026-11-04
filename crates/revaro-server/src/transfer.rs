@@ -120,7 +120,7 @@ pub async fn monitor(
     let range = request.headers().get(http::header::RANGE).cloned();
     let path = request.uri().path();
     let applies = matches!(method, http::Method::GET | http::Method::HEAD)
-        && (path.starts_with("/api/files/") || path.starts_with("/s/"));
+        && (path.starts_with("/api/files/") || path.starts_with("/s/") || path.starts_with("/d/"));
     let started = std::time::Instant::now();
     let response = next.run(request).await;
     if applies

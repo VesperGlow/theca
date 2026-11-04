@@ -32,7 +32,7 @@ pub async fn schedule(
 ) -> Response {
     let path = request.uri().path();
     if !matches!(*request.method(), http::Method::GET | http::Method::HEAD)
-        || !path.starts_with("/api/files/")
+        || !(path.starts_with("/api/files/") || path.starts_with("/d/"))
     {
         return next.run(request).await;
     }
@@ -56,6 +56,7 @@ pub async fn schedule(
             path.ends_with("/download")
                 || path.ends_with("/thumbnail")
                 || path.contains("/batch-download/")
+                || path.starts_with("/d/")
         },
         |urgency| urgency >= 4,
     );

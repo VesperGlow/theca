@@ -11,7 +11,8 @@ use revaro_core::api::auth::{
 use revaro_core::api::book::{Info as BookInfo, Progress as BookProgress, SaveProgressRequest};
 use revaro_core::api::files::{
     ChildItems, CopyFileRequest, CreateDirectoryRequest, CreateDocumentRequest, DocumentContent,
-    FileDetail, PatchFileRequest, Trash, UpdateDocumentRequest,
+    FileDetail, PatchFileRequest, TemporaryDownloadLink, TemporaryDownloadLinkRequest, Trash,
+    UpdateDocumentRequest,
 };
 use revaro_core::api::media::AudioMedia;
 use revaro_core::api::share::Status as ShareStatus;
@@ -451,6 +452,32 @@ pub async fn create_share(
         })
         .map_err(|e| request_transport(e.to_string()))?;
     send_json(request).await
+}
+
+/// Read the current temporary direct-download link state.
+pub async fn fetch_temporary_link(id: &str) -> Result<TemporaryDownloadLink, RequestError> {
+    get_json(&format!("/api/files/{id}/temporary-link")).await
+}
+
+/// Create or replace a temporary direct-download link.
+pub async fn create_temporary_link(
+    id: &str,
+    expiry: Option<i64>,
+) -> Result<TemporaryDownloadLink, RequestError> {
+    let request = api_request(Request::post(&format!("/api/files/{id}/temporary-link")))
+        .json(&TemporaryDownloadLinkRequest {
+            expires_in_seconds: expiry,
+        })
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_json(request).await
+}
+
+/// Revoke a temporary direct-download link.
+pub async fn revoke_temporary_link(id: &str) -> Result<(), RequestError> {
+    let request = api_request(Request::delete(&format!("/api/files/{id}/temporary-link")))
+        .build()
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
 }
 
 pub async fn fetch_listing(

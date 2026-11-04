@@ -1221,7 +1221,7 @@ async fn download(
 }
 
 /// Resolve a live, ready file by id.
-async fn ready_file(
+pub(crate) async fn ready_file(
     state: Arc<AppState>,
     id: String,
     missing: &'static str,
@@ -1614,6 +1614,7 @@ mod tests {
     use crate::db::Database;
     use crate::storage::LocalStore;
     use axum::body::Body;
+    use futures_util::StreamExt as _;
     use http::{Request, StatusCode};
     use http_body_util::BodyExt as _;
     use revaro_core::ids::ROOT_ID;
@@ -2825,6 +2826,141 @@ VALUES('s1','00000000-0000-0000-0000-000000000000','report.txt','file','blobs/s1
                     .body(Body::empty())
                     .unwrap(),
             )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn temporary_download_link_is_public_streaming_rangeable_and_revocable() {
+        let state = state().await;
+        state.store.put("blobs/td1", b"0123456789").await.unwrap();
+        let large = vec![b'x'; 2 * 1024 * 1024];
+        state.store.put("blobs/td-large", &large).await.unwrap();
+        seed(&state, "INSERT INTO files(id,parent_id,name,kind,object_key,size,mime_type,status,created_at,updated_at) VALUES('td1','00000000-0000-0000-0000-000000000000','original name.bin','file','blobs/td1',10,'application/octet-stream','ready','2024-01-01T00:00:00Z','2024-01-01T00:00:00Z');").await;
+        seed(&state, "INSERT INTO files(id,parent_id,name,kind,object_key,size,mime_type,status,created_at,updated_at) VALUES('td-large','00000000-0000-0000-0000-000000000000','large.bin','file','blobs/td-large',2097152,'application/octet-stream','ready','2024-01-01T00:00:00Z','2024-01-01T00:00:00Z');").await;
+
+        // Creating a capability remains authenticated even though redemption is public.
+        let response = crate::router::build(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/files/td1/temporary-link")
+                    .header("origin", "http://localhost:8080")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        let (status, _) = write(
+            &state,
+            "POST",
+            "/api/files/td1/temporary-link",
+            Some(serde_json::json!({"expires_in_seconds": 7200})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+
+        let (status, link) = write(
+            &state,
+            "POST",
+            "/api/files/td1/temporary-link",
+            Some(serde_json::json!({"expires_in_seconds": 3600})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED);
+        let url = link["url"].as_str().unwrap().to_owned();
+        assert!(url.starts_with("http://localhost:8080/d/"));
+        let path = url::Url::parse(&url).unwrap().path().to_owned();
+
+        let response = crate::router::build(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(&path)
+                    .header("range", "bytes=2-5")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.headers().get("content-range").unwrap(),
+            "bytes 2-5/10"
+        );
+        assert_eq!(
+            response.headers().get("content-disposition").unwrap(),
+            "attachment; filename*=UTF-8''original%20name.bin"
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(&body[..], b"2345");
+
+        let response = crate::router::build(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("HEAD")
+                    .uri(&path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[http::header::CONTENT_LENGTH], "10");
+        assert!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .is_empty()
+        );
+
+        // A large redemption returns its first chunk without buffering the full object.
+        let (_, large_link) =
+            write(&state, "POST", "/api/files/td-large/temporary-link", None).await;
+        let large_path = url::Url::parse(large_link["url"].as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned();
+        let response = crate::router::build(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(large_path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[http::header::CONTENT_LENGTH], "2097152");
+        let mut body = response.into_body().into_data_stream();
+        let first_chunk = body.next().await.unwrap().unwrap();
+        assert!(!first_chunk.is_empty());
+        assert!(first_chunk.len() < large.len());
+
+        // Expiry is checked at redemption time and does not depend on a process-local cache.
+        seed(&state, "UPDATE temporary_download_links SET expires_at='2000-01-01T00:00:00Z' WHERE file_id='td1';").await;
+        let response = crate::router::build(state.clone())
+            .oneshot(Request::builder().uri(&path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        // Replacing the link mints a new bearer token; revocation immediately kills it.
+        let (status, link) = write(&state, "POST", "/api/files/td1/temporary-link", None).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let path = url::Url::parse(link["url"].as_str().unwrap())
+            .unwrap()
+            .path()
+            .to_owned();
+        let (status, _) = write(&state, "DELETE", "/api/files/td1/temporary-link", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let response = crate::router::build(state)
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
