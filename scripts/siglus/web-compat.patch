@@ -262,7 +262,7 @@ index f2e34f8..0defa23 100644
          Ok(())
      }
 diff --git a/crates/siglus_scene_vm/src/host.rs b/crates/siglus_scene_vm/src/host.rs
-index e4c8e09..159dbbb 100644
+index e4c8e09..b9672a7 100644
 --- a/crates/siglus_scene_vm/src/host.rs
 +++ b/crates/siglus_scene_vm/src/host.rs
 @@ -17,7 +17,10 @@ use anyhow::{Context, Result};
@@ -277,16 +277,18 @@ index e4c8e09..159dbbb 100644
  use crate::runtime::forms::syscom as syscom_form;
  use crate::runtime::globals::{
      SyscomPendingProc, SyscomPendingProcKind, SystemMessageBoxButton, SystemMessageBoxModalState,
-@@ -25,7 +28,7 @@ use crate::runtime::globals::{
+@@ -25,7 +28,9 @@ use crate::runtime::globals::{
  };
  use crate::runtime::input::{VmKey, VmMouseButton};
  use crate::runtime::wait::VmWait;
 -use crate::runtime::{CommandContext, FrameCaptureBackendRef, ProcKind, native_ui};
-+use crate::runtime::{CommandContext, FrameCaptureBackend, FrameCaptureBackendRef, ProcKind, native_ui};
++use crate::runtime::{
++    CommandContext, FrameCaptureBackend, FrameCaptureBackendRef, ProcKind, native_ui,
++};
  use crate::scene_stream::SceneStream;
  use crate::vm::{SceneVm, VmConfig};
 
-@@ -197,7 +200,7 @@ pub struct SiglusHost {
+@@ -197,7 +202,7 @@ pub struct SiglusHost {
      config: SiglusHostConfig,
      boot: BootConfig,
      flow: ProcFlow,
@@ -295,7 +297,7 @@ index e4c8e09..159dbbb 100644
      vm: SceneVm<'static>,
      redraw_count: u32,
      script_needs_pump: bool,
-@@ -209,6 +212,63 @@ pub struct SiglusHost {
+@@ -209,6 +214,143 @@ pub struct SiglusHost {
      last_step: Option<Instant>,
  }
 
@@ -307,51 +309,131 @@ index e4c8e09..159dbbb 100644
 +
 +impl RenderBackend {
 +    fn adapter_name(&self) -> String {
-+        match self { Self::Gpu(r) => r.borrow().adapter_name(), Self::Software(r) => r.borrow().adapter_name() }
-+    }
-+    fn resize_with_logical_viewport(&self, args: (u32,u32,f32,u32,u32,u32,u32,u32,u32)) {
 +        match self {
-+            Self::Gpu(r) => r.borrow_mut().resize_with_logical_viewport(args.0,args.1,args.2,args.3,args.4,args.5,args.6,args.7,args.8),
-+            Self::Software(r) => r.borrow_mut().resize_with_logical_viewport(args.0,args.1,args.2,args.3,args.4,args.5,args.6,args.7,args.8),
++            Self::Gpu(r) => r.borrow().adapter_name(),
++            Self::Software(r) => r.borrow().adapter_name(),
++        }
++    }
++    fn resize_with_logical_viewport(&self, args: (u32, u32, f32, u32, u32, u32, u32, u32, u32)) {
++        match self {
++            Self::Gpu(r) => r.borrow_mut().resize_with_logical_viewport(
++                args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8,
++            ),
++            Self::Software(r) => r.borrow_mut().resize_with_logical_viewport(
++                args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, args.8,
++            ),
 +        }
 +    }
 +    fn resize_with_scale(&self, width: u32, height: u32, scale: f32) {
-+        match self { RenderBackend::Gpu(r) => r.borrow_mut().resize_with_scale(width,height,scale), RenderBackend::Software(r) => r.borrow_mut().resize_with_logical_viewport(width,height,scale,width.max(1),height.max(1),0,0,width.max(1),height.max(1)) }
++        match self {
++            RenderBackend::Gpu(r) => r.borrow_mut().resize_with_scale(width, height, scale),
++            RenderBackend::Software(r) => r.borrow_mut().resize_with_logical_viewport(
++                width,
++                height,
++                scale,
++                width.max(1),
++                height.max(1),
++                0,
++                0,
++                width.max(1),
++                height.max(1),
++            ),
++        }
 +    }
-+    fn set_wait_display_vsync(&self, wait: bool) { if let RenderBackend::Gpu(r) = self { r.borrow_mut().set_wait_display_vsync(wait); } }
++    fn set_wait_display_vsync(&self, wait: bool) {
++        if let RenderBackend::Gpu(r) = self {
++            r.borrow_mut().set_wait_display_vsync(wait);
++        }
++    }
 +    fn render_frame(&self, images: &ImageManager, frame: &RenderFrame) -> Result<()> {
-+        match self { Self::Gpu(r) => r.borrow_mut().render_frame(images, frame), Self::Software(r) => r.borrow_mut().render_frame(images, frame) }
++        match self {
++            Self::Gpu(r) => r.borrow_mut().render_frame(images, frame),
++            Self::Software(r) => r.borrow_mut().render_frame(images, frame),
++        }
 +    }
 +    fn clear_runtime_image_textures(&self) {
-+        match self { Self::Gpu(r) => r.borrow_mut().clear_runtime_image_textures(), Self::Software(r) => r.borrow_mut().clear_runtime_image_textures() }
++        match self {
++            Self::Gpu(r) => r.borrow_mut().clear_runtime_image_textures(),
++            Self::Software(r) => r.borrow_mut().clear_runtime_image_textures(),
++        }
 +    }
-+    fn scale_factor(&self) -> f32 { match self { Self::Gpu(r) => r.borrow().scale_factor(), Self::Software(r) => r.borrow().scale_factor() } }
-+    fn surface_viewport(&self) -> (u32,u32,u32,u32) { match self { Self::Gpu(r) => r.borrow().surface_viewport(), Self::Software(r) => r.borrow().surface_viewport() } }
-+    fn logical_size(&self) -> (u32,u32) { match self { Self::Gpu(r) => r.borrow().logical_size(), Self::Software(r) => r.borrow().logical_size() } }
-+    fn screen_viewport(&self) -> [u32;4] { let (x,y,w,h) = self.surface_viewport(); [x,y,w,h] }
++    fn scale_factor(&self) -> f32 {
++        match self {
++            Self::Gpu(r) => r.borrow().scale_factor(),
++            Self::Software(r) => r.borrow().scale_factor(),
++        }
++    }
++    fn surface_viewport(&self) -> (u32, u32, u32, u32) {
++        match self {
++            Self::Gpu(r) => r.borrow().surface_viewport(),
++            Self::Software(r) => r.borrow().surface_viewport(),
++        }
++    }
++    fn logical_size(&self) -> (u32, u32) {
++        match self {
++            Self::Gpu(r) => r.borrow().logical_size(),
++            Self::Software(r) => r.borrow().logical_size(),
++        }
++    }
++    fn screen_viewport(&self) -> [u32; 4] {
++        let (x, y, w, h) = self.surface_viewport();
++        [x, y, w, h]
++    }
 +    fn dump_next_frame(&self, _path: PathBuf) {}
 +}
 +
-+pub struct RenderBackendRefMut<'a> { inner: &'a mut RenderBackend }
++pub struct RenderBackendRefMut<'a> {
++    inner: &'a mut RenderBackend,
++}
 +impl RenderBackendRefMut<'_> {
-+    pub fn scale_factor(&self) -> f32 { self.inner.scale_factor() }
-+    pub fn logical_size(&self) -> (u32,u32) { self.inner.logical_size() }
-+    pub fn surface_viewport(&self) -> (u32,u32,u32,u32) { self.inner.surface_viewport() }
-+    pub fn screen_viewport(&self) -> [u32;4] { self.inner.screen_viewport() }
-+    pub fn dump_next_frame(&mut self, path: PathBuf) { self.inner.dump_next_frame(path) }
-+    pub fn replace_surface_from_raw_handles(&mut self, display: raw_window_handle::RawDisplayHandle, window: raw_window_handle::RawWindowHandle, width: u32, height: u32) -> Result<()> {
++    pub fn scale_factor(&self) -> f32 {
++        self.inner.scale_factor()
++    }
++    pub fn logical_size(&self) -> (u32, u32) {
++        self.inner.logical_size()
++    }
++    pub fn surface_viewport(&self) -> (u32, u32, u32, u32) {
++        self.inner.surface_viewport()
++    }
++    pub fn screen_viewport(&self) -> [u32; 4] {
++        self.inner.screen_viewport()
++    }
++    pub fn dump_next_frame(&mut self, path: PathBuf) {
++        self.inner.dump_next_frame(path)
++    }
++    pub fn replace_surface_from_raw_handles(
++        &mut self,
++        display: raw_window_handle::RawDisplayHandle,
++        window: raw_window_handle::RawWindowHandle,
++        width: u32,
++        height: u32,
++    ) -> Result<()> {
 +        match &mut *self.inner {
-+            RenderBackend::Gpu(renderer) => unsafe { renderer.borrow_mut().replace_surface_from_raw_handles(display, window, width, height) },
++            RenderBackend::Gpu(renderer) => unsafe {
++                renderer
++                    .borrow_mut()
++                    .replace_surface_from_raw_handles(display, window, width, height)
++            },
 +            RenderBackend::Software(_) => Ok(()),
 +        }
 +    }
 +}
 +
 +impl FrameCaptureBackend for RenderBackend {
-+    fn capture_render_frame(&mut self, images: &ImageManager, frame: &RenderFrame, width: u32, height: u32) -> Result<RgbaImage> {
++    fn capture_render_frame(
++        &mut self,
++        images: &ImageManager,
++        frame: &RenderFrame,
++        width: u32,
++        height: u32,
++    ) -> Result<RgbaImage> {
 +        match self {
-+            Self::Gpu(r) => r.borrow_mut().capture_render_frame(images, frame, width, height),
-+            Self::Software(r) => r.borrow_mut().capture_render_frame(images, frame, width, height),
++            Self::Gpu(r) => r
++                .borrow_mut()
++                .capture_render_frame(images, frame, width, height),
++            Self::Software(r) => r
++                .borrow_mut()
++                .capture_render_frame(images, frame, width, height),
 +        }
 +    }
 +}
@@ -359,7 +441,7 @@ index e4c8e09..159dbbb 100644
  fn find_scene_pck_for_host(project_dir: &Path) -> Result<PathBuf> {
      crate::resource::find_scene_pck_path(project_dir)
  }
-@@ -255,6 +315,16 @@ impl SiglusHost {
+@@ -255,6 +397,22 @@ impl SiglusHost {
      /// Synchronous constructor for native hosts which own their event loop and
      /// do not use a desktop async executor (Horizon/libnx in particular).
      pub fn new_with_renderer_sync(config: SiglusHostConfig, renderer: Renderer) -> Result<Self> {
@@ -369,14 +451,20 @@ index e4c8e09..159dbbb 100644
 +    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 +    pub fn new_software(config: SiglusHostConfig) -> Result<Self> {
 +        let initial_size = Self::resolve_initial_size(&config);
-+        Self::new_with_backend(config, RenderBackend::Software(Rc::new(RefCell::new(SoftwareRenderer::new(initial_size.0, initial_size.1)))) )
++        Self::new_with_backend(
++            config,
++            RenderBackend::Software(Rc::new(RefCell::new(SoftwareRenderer::new(
++                initial_size.0,
++                initial_size.1,
++            )))),
++        )
 +    }
 +
 +    fn new_with_backend(config: SiglusHostConfig, renderer: RenderBackend) -> Result<Self> {
          switch_startup_marker!(b"siglus_switch: host initial-size begin\n\0");
          let initial_size = Self::resolve_initial_size(&config);
          switch_startup_marker!(b"siglus_switch: host initial-size complete\n\0");
-@@ -265,12 +335,11 @@ impl SiglusHost {
+@@ -265,12 +423,11 @@ impl SiglusHost {
          flow.push(ProcType::Script, 0);
          flow.push(ProcType::StartWarning, 0);
          let chihaya_display_adapter_name = renderer.adapter_name();
@@ -390,18 +478,15 @@ index e4c8e09..159dbbb 100644
          vm.ctx.set_frame_capture_backend(Some(capture_backend));
          Ok(Self {
              config,
-@@ -311,9 +380,7 @@ impl SiglusHost {
-     }
+@@ -312,7 +469,6 @@ impl SiglusHost {
 
      pub fn resize(&mut self, width: u32, height: u32, scale_factor: f32) {
--        self.renderer
+         self.renderer
 -            .borrow_mut()
--            .resize_with_scale(width, height, scale_factor.max(1.0));
-+        self.renderer.resize_with_scale(width, height, scale_factor.max(1.0));
+             .resize_with_scale(width, height, scale_factor.max(1.0));
          let logical_w = ((width as f32) / scale_factor.max(1.0)).max(1.0).round() as u32;
          let logical_h = ((height as f32) / scale_factor.max(1.0)).max(1.0).round() as u32;
-         self.vm.ctx.set_screen_size(logical_w, logical_h);
-@@ -332,7 +399,7 @@ impl SiglusHost {
+@@ -332,7 +488,7 @@ impl SiglusHost {
          viewport_width: u32,
          viewport_height: u32,
      ) {
@@ -410,7 +495,7 @@ index e4c8e09..159dbbb 100644
              surface_width,
              surface_height,
              scale_factor.max(1.0),
-@@ -342,7 +409,7 @@ impl SiglusHost {
+@@ -342,7 +498,7 @@ impl SiglusHost {
              viewport_y,
              viewport_width.max(1),
              viewport_height.max(1),
@@ -419,7 +504,7 @@ index e4c8e09..159dbbb 100644
          self.vm
              .ctx
              .set_screen_size(logical_width.max(1), logical_height.max(1));
-@@ -380,6 +447,36 @@ impl SiglusHost {
+@@ -380,6 +536,36 @@ impl SiglusHost {
          )
      }
 
@@ -456,7 +541,7 @@ index e4c8e09..159dbbb 100644
      fn native_messagebox_pending(&self) -> bool {
          self.vm
              .ctx
-@@ -409,6 +506,11 @@ impl SiglusHost {
+@@ -409,6 +595,11 @@ impl SiglusHost {
          Ok(self.pending_exit || (self.vm.is_halted() && self.flow.stack.is_empty()))
      }
 
@@ -468,18 +553,20 @@ index e4c8e09..159dbbb 100644
      pub fn mouse_move(&mut self, x: f64, y: f64) {
          if self.native_messagebox_pending() {
              return;
-@@ -568,8 +670,8 @@ impl SiglusHost {
+@@ -568,8 +759,10 @@ impl SiglusHost {
          self.script_needs_pump = true;
      }
 
 -    pub fn renderer_mut(&mut self) -> RefMut<'_, Renderer> {
 -        self.renderer.borrow_mut()
 +    pub fn renderer_mut(&mut self) -> RenderBackendRefMut<'_> {
-+        RenderBackendRefMut { inner: &mut self.renderer }
++        RenderBackendRefMut {
++            inner: &mut self.renderer,
++        }
      }
 
      /// Writes the global save if what it keeps has changed since `last`
-@@ -586,6 +688,18 @@ impl SiglusHost {
+@@ -586,6 +779,24 @@ impl SiglusHost {
          &mut self.vm
      }
 
@@ -492,13 +579,19 @@ index e4c8e09..159dbbb 100644
 +
 +    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 +    pub fn software_stats(&self) -> Option<(u32, u32)> {
-+        match &self.renderer { RenderBackend::Software(r) => { let r = r.borrow(); Some((r.drawn_sprites, r.missing_images)) }, RenderBackend::Gpu(_) => None }
++        match &self.renderer {
++            RenderBackend::Software(r) => {
++                let r = r.borrow();
++                Some((r.drawn_sprites, r.missing_images))
++            }
++            RenderBackend::Gpu(_) => None,
++        }
 +    }
 +
      fn resolve_initial_size(config: &SiglusHostConfig) -> (u32, u32) {
          let cfg_size = Self::try_load_gameexe(&config.project_dir)
              .as_ref()
-@@ -1204,7 +1318,7 @@ impl SiglusHost {
+@@ -1204,7 +1415,7 @@ impl SiglusHost {
      }
 
      fn finish_runtime_load(&mut self) {
@@ -507,7 +600,7 @@ index e4c8e09..159dbbb 100644
          self.flow.stack.clear();
          self.flow.pending_syscom_proc = None;
          self.syscom_suspended_waits.clear();
-@@ -1234,7 +1348,7 @@ impl SiglusHost {
+@@ -1234,7 +1445,7 @@ impl SiglusHost {
          // changes, so resetting the append before restart preserves that ordering.
          self.vm.ctx.reset_active_append_to_initial();
          self.vm.restart_scene_name(&target_scene, target_z)?;
@@ -516,7 +609,7 @@ index e4c8e09..159dbbb 100644
          if let Some(msgbk) = saved_msgbk {
              self.vm.ctx.globals.msgbk_forms = msgbk;
          }
-@@ -1262,7 +1376,7 @@ impl SiglusHost {
+@@ -1262,7 +1473,7 @@ impl SiglusHost {
          // scene without resetting the active append.
          crate::runtime::forms::syscom::write_global_save(&self.vm.ctx);
          self.vm.restart_scene_name(&target_scene, target_z)?;
@@ -525,18 +618,15 @@ index e4c8e09..159dbbb 100644
          self.vm.ctx.globals.finish_wipe();
          self.flow.stack.clear();
          self.flow.pending_syscom_proc = None;
-@@ -1627,9 +1741,7 @@ impl SiglusHost {
-         // eng_frame.cpp applies SCRIPT.SET_VSYNC_WAIT_OFF_FLAG after script
+@@ -1628,7 +1839,6 @@ impl SiglusHost {
          // processing and before the frame is presented. Keep the VM flag as the
          // script state and let Renderer perform the display-side transition.
--        self.renderer
+         self.renderer
 -            .borrow_mut()
--            .set_wait_display_vsync(!self.vm.ctx.globals.script.wait_display_vsync_off_flag);
-+        self.renderer.set_wait_display_vsync(!self.vm.ctx.globals.script.wait_display_vsync_off_flag);
+             .set_wait_display_vsync(!self.vm.ctx.globals.script.wait_display_vsync_off_flag);
          let wait_poll_needed = self.vm.ctx.wait.needs_runtime_poll();
          #[cfg(target_os = "horizon")]
-         if switch_trace_enabled {
-@@ -1640,6 +1752,9 @@ impl SiglusHost {
+@@ -1640,6 +1850,9 @@ impl SiglusHost {
          }
          #[cfg(target_os = "vita")]
          let start = Instant::now();
@@ -546,7 +636,7 @@ index e4c8e09..159dbbb 100644
          self.vm.tick_frame()?;
          #[cfg(target_os = "vita")]
          crate::render::vita_stats::phase(crate::render::vita_stats::TICK, start);
-@@ -1733,9 +1848,42 @@ impl SiglusHost {
+@@ -1733,9 +1946,56 @@ impl SiglusHost {
                      switch_trace_frame
                  ));
              }
@@ -567,8 +657,22 @@ index e4c8e09..159dbbb 100644
 +                    let id = s.image_id.as_ref()?;
 +                    let img = self.vm.ctx.images.get(id)?;
 +                    let info = self.vm.ctx.images.debug_image_info(id);
++                    let (width, height) = match s.size_mode {
++                        crate::layer::SpriteSizeMode::Intrinsic => (img.width, img.height),
++                        crate::layer::SpriteSizeMode::Explicit { width, height } => (width, height),
++                    };
++                    let logical_quad = crate::render_plan::tona_src_clip_local_rect(s, width as f32, height as f32)
++                        .and_then(|(l, t, r, b)| crate::render_math::sprite_quad_points_rect(
++                            s, s.x as f32, s.y as f32, l, t, r, b,
++                            self.vm.ctx.screen_w as f32, self.vm.ctx.screen_h as f32))
++                        .map(|points| points.map(|p| [p.x, p.y]));
 +                    Some(serde_json::json!({
 +                        "image": format!("{info:?}"), "size": [img.width, img.height],
++                        "original_size": self.vm.ctx.images.original_size(id),
++                        "layer_id": item.layer_id, "sprite_id": item.sprite_id,
++                        "sorter": [item.sorter_order, item.sorter_layer],
++                        "objects": crate::runtime::browser_sprite_transform_chains(&self.vm.ctx, item),
++                        "logical_quad": logical_quad,
 +                        "image_center": [img.center_x, img.center_y],
 +                        "position": [s.x, s.y], "pivot": [s.pivot_x, s.pivot_y],
 +                        "texture_center": [s.texture_center_x, s.texture_center_y],
@@ -1091,8 +1195,25 @@ index d3726dc..989082d 100644
                  continue;
              }
              let ext = path
+diff --git a/crates/siglus_scene_vm/src/runtime/graphics.rs b/crates/siglus_scene_vm/src/runtime/graphics.rs
+index 87e1482..eb16335 100644
+--- a/crates/siglus_scene_vm/src/runtime/graphics.rs
++++ b/crates/siglus_scene_vm/src/runtime/graphics.rs
+@@ -1660,7 +1660,11 @@ fn is_probable_mesh_path(file: &str) -> bool {
+         || lower.ends_with(".glb")
+ }
+
+-fn set_object_sprite_image(sprite: &mut Sprite, images: &ImageManager, image_id: ImageHandle) {
++pub(super) fn set_object_sprite_image(
++    sprite: &mut Sprite,
++    images: &ImageManager,
++    image_id: ImageHandle,
++) {
+     sprite.image_id = Some(image_id.clone());
+     if let Some(img) = images.get(&image_id) {
+         sprite.object_anchor = true;
 diff --git a/crates/siglus_scene_vm/src/runtime/mod.rs b/crates/siglus_scene_vm/src/runtime/mod.rs
-index 436cca9..608fcd6 100644
+index 436cca9..fa9d7f8 100644
 --- a/crates/siglus_scene_vm/src/runtime/mod.rs
 +++ b/crates/siglus_scene_vm/src/runtime/mod.rs
 @@ -571,6 +571,9 @@ pub struct CommandContext {
@@ -1274,7 +1395,96 @@ index 436cca9..608fcd6 100644
                      );
                  }
              }
-@@ -12425,6 +12517,7 @@ fn apply_object_masks_recursive(
+@@ -6381,6 +6473,7 @@ impl CommandContext {
+                     text_entries.push(ui::MsgBackTextProjection {
+                         history_index: layout_entry.history_index,
+                         text: layout_entry.text.clone(),
++                        has_koe: !entry.koe_no_list.is_empty(),
+                         x: msg_pos,
+                         y: local_y,
+                         width: text_width,
+@@ -9047,6 +9140,80 @@ fn render_sprite_source_name(ctx: &CommandContext, rs: &RenderSprite) -> String
+     }
+ }
+
++// Read-only browser diagnostics. Preserve every local transform instead of
++// trying to infer script coordinates from the already-flattened sprite.
++#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++pub(crate) fn browser_sprite_transform_chains(
++    ctx: &CommandContext,
++    rs: &RenderSprite,
++) -> Vec<serde_json::Value> {
++    fn visit(
++        ctx: &CommandContext,
++        stage: i64,
++        index: usize,
++        obj: &globals::ObjectState,
++        rs: &RenderSprite,
++        path: String,
++        chain: &mut Vec<serde_json::Value>,
++        found: &mut Vec<serde_json::Value>,
++    ) {
++        let info = effective_object_info(ctx, stage, index, obj);
++        chain.push(serde_json::json!({
++            "path": path, "slot": info.runtime_slot, "type": obj.object_type,
++            "file": obj.file_name, "used": obj.used, "visible": info.disp,
++            "stored_position": [obj.runtime.prop_events.x.get_value(), obj.runtime.prop_events.y.get_value()],
++            "position": [info.x, info.y], "rep": [info.x_rep, info.y_rep],
++            "center": [info.center_x, info.center_y],
++            "center_rep": [info.center_rep_x, info.center_rep_y],
++            "scale": [info.scale_x, info.scale_y],
++            "rotation": [info.rotate_x, info.rotate_y, info.rotate_z],
++            "mask_no": obj.base.mask_no,
++            "gan": obj.gan.current_pat().map(|p| serde_json::json!({
++                "pat_no": p.pat_no, "position": [p.x, p.y], "tr": p.tr,
++            })),
++        }));
++        if let (Some(lid), Some(sid)) = (rs.layer_id, rs.sprite_id)
++            && object_backend_owns_sprite(ctx, stage, index, obj, lid, sid)
++        {
++            found.push(serde_json::json!(chain));
++        }
++        for (child_index, child) in obj.runtime.child_objects.iter().enumerate() {
++            visit(
++                ctx,
++                stage,
++                child_index,
++                child,
++                rs,
++                format!("{path}.child[{child_index}]"),
++                chain,
++                found,
++            );
++        }
++        chain.pop();
++    }
++    let mut found = Vec::new();
++    if !rs.sprite.object_anchor {
++        return found;
++    }
++    for (form, st) in &ctx.globals.stage_forms {
++        for (&stage, list) in &st.object_lists {
++            for (index, obj) in list.iter().enumerate() {
++                visit(
++                    ctx,
++                    stage,
++                    index,
++                    obj,
++                    rs,
++                    format!("form{form}.stage{stage}.object[{index}]"),
++                    &mut Vec::new(),
++                    &mut found,
++                );
++            }
++        }
++    }
++    found
++}
++
+ fn collect_render_sprite_source_for_object(
+     ctx: &CommandContext,
+     form_id: u32,
+@@ -12425,6 +12592,7 @@ fn apply_object_masks_recursive(
      obj: &mut globals::ObjectState,
      mask_info: &[Option<(String, i32, i32)>],
      resolved_masks: &HashMap<String, ImageHandle>,
@@ -1282,7 +1492,7 @@ index 436cca9..608fcd6 100644
  ) {
      let mask_no = if ids.obj_mask_no != 0 {
          obj.lookup_int_prop(ids, ids.obj_mask_no).unwrap_or(-1)
-@@ -12440,8 +12533,12 @@ fn apply_object_masks_recursive(
+@@ -12440,8 +12608,12 @@ fn apply_object_masks_recursive(
                  .get(mask_name)
                  .cloned()
                  .map(|mask_image_id| (mask_image_id, *mask_x, *mask_y))
@@ -1296,7 +1506,7 @@ index 436cca9..608fcd6 100644
      let targets: Vec<(LayerId, SpriteId)> = match &obj.backend {
          globals::ObjectBackend::Gfx => gfx
              .object_sprite_binding(stage_i64, obj_i64)
-@@ -12478,6 +12575,7 @@ fn apply_object_masks_recursive(
+@@ -12478,6 +12650,7 @@ fn apply_object_masks_recursive(
              child,
              mask_info,
              resolved_masks,
@@ -1304,7 +1514,19 @@ index 436cca9..608fcd6 100644
          );
      }
  }
-@@ -16681,6 +16779,62 @@ mod render_tree_fidelity_tests {
+@@ -12578,7 +12751,10 @@ fn apply_gan_effects_recursive(
+                 sprite.tr = tr;
+             }
+             if let Some(id) = replacement_image.clone() {
+-                sprite.image_id = Some(id);
++                // PATNO can select a cut with different display bounds. Its
++                // texture center belongs to that cut, just like its pixels.
++                // Retaining the previous cut's center shifts the replacement.
++                graphics::set_object_sprite_image(sprite, images, id);
+             }
+         }
+     }
+@@ -16681,6 +16857,62 @@ mod render_tree_fidelity_tests {
          RenderSprite::with_sorter(None, None, order, layer, sprite)
      }
 
@@ -1367,11 +1589,254 @@ index 436cca9..608fcd6 100644
      #[test]
      fn mesh_payload_does_not_require_a_pct_image() {
          let mut mesh = Sprite {
+@@ -17112,6 +17344,106 @@ mod msg_back_voice_tests {
+         assert_eq!(ctx.ui.msg_back_hit_action(128, 62), None);
+     }
+
++    #[test]
++    fn backlog_voiced_text_click_replays_without_icon_or_script_progress() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-text-click-test"),
++            &[(21, 4)],
++        );
++        ctx.globals.script.cur_koe_no = 90;
++        ctx.globals.script.cur_chr_no = 8;
++        ctx.globals.syscom.replay_koe = Some((90, 8));
++        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
++        projection.koe_buttons.clear();
++        projection.text_entries = vec![ui::MsgBackTextProjection {
++            history_index: 0,
++            text: "Voiced backlog row".to_owned(),
++            has_koe: true,
++            x: 40,
++            y: 30,
++            width: 220,
++            height: 32,
++            style: TextStyle {
++                color: (255, 255, 255),
++                shadow_color: (0, 0, 0),
++                fuchi_color: (0, 0, 0),
++                shadow_mode: 0,
++                shadow: false,
++                fuchi: false,
++                bold: false,
++            },
++        }];
++
++        assert_eq!(
++            ctx.ui.msg_back_hit_action(180, 90),
++            Some(ui::MsgBackHitAction::ReplayKoe(0))
++        );
++        ctx.on_mouse_move(180, 90);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        ctx.on_mouse_up(input::VmMouseButton::Left);
++
++        assert!(ctx.koe.is_playing_any(), "text click must request replay");
++        assert_eq!(ctx.msg_back_state().unwrap().history[0].koe_play_no, 1);
++        assert_eq!(ctx.globals.script.cur_koe_no, 90);
++        assert_eq!(ctx.globals.script.cur_chr_no, 8);
++        assert_eq!(ctx.globals.syscom.replay_koe, Some((90, 8)));
++        assert!(!ctx.globals.syscom.msg_back_content_dragging);
++    }
++
++    #[test]
++    fn backlog_silent_text_click_still_starts_content_drag() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-silent-text-test"),
++            &[],
++        );
++        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
++        projection.koe_buttons.clear();
++        projection.text_entries = vec![ui::MsgBackTextProjection {
++            history_index: 0,
++            text: "Silent backlog row".to_owned(),
++            has_koe: false,
++            x: 40,
++            y: 30,
++            width: 220,
++            height: 32,
++            style: TextStyle {
++                color: (255, 255, 255),
++                shadow_color: (0, 0, 0),
++                fuchi_color: (0, 0, 0),
++                shadow_mode: 0,
++                shadow: false,
++                fuchi: false,
++                bold: false,
++            },
++        }];
++        ctx.on_mouse_move(180, 90);
++        assert_eq!(ctx.ui.msg_back_hit_action(180, 90), None);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        assert!(ctx.globals.syscom.msg_back_content_dragging);
++        assert!(!ctx.koe.is_playing_any());
++    }
++
++    #[test]
++    fn backlog_replay_survives_close_without_touching_current_message_voice() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-close-test"),
++            &[(31, 5)],
++        );
++        ctx.globals.script.cur_koe_no = 91;
++        ctx.globals.script.cur_chr_no = 9;
++        ctx.globals.syscom.replay_koe = Some((91, 9));
++        ctx.on_mouse_move(128, 62);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        assert!(ctx.koe.is_playing_any());
++
++        ctx.close_msg_back_proc();
++        assert!(!ctx.globals.syscom.msg_back_open);
++        assert!(ctx.koe.is_playing_any());
++        assert_eq!(ctx.globals.script.cur_koe_no, 91);
++        assert_eq!(ctx.globals.script.cur_chr_no, 9);
++        assert_eq!(ctx.globals.syscom.replay_koe, Some((91, 9)));
++    }
++
+     #[test]
+     #[ignore = "requires audio output, SIGLUS_BACKLOG_TEST_GAME and SIGLUS_BACKLOG_TEST_KOE"]
+     fn backlog_voice_click_reaches_audio_output() {
+@@ -17265,3 +17597,125 @@ mod emote_continuous_frame_tests {
+         assert!(!ctx.needs_continuous_frame());
+     }
+ }
++
++#[cfg(test)]
++mod animated_cut_anchor_tests {
++    use super::*;
++
++    #[test]
++    fn gan_cut_changes_refresh_crop_anchor_without_changing_object_position() {
++        let dir = std::env::temp_dir().join(format!(
++            "siglus-gan-anchor-{}-{}",
++            std::process::id(),
++            std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH)
++                .unwrap()
++                .as_nanos()
++        ));
++        std::fs::create_dir_all(dir.join("g00")).unwrap();
++        struct Cleanup(std::path::PathBuf);
++        impl Drop for Cleanup {
++            fn drop(&mut self) {
++                let _ = std::fs::remove_dir_all(&self.0);
++            }
++        }
++        let _cleanup = Cleanup(dir.clone());
++        // Two cuts on the same 8x6 canvas, with different cropped anchors.
++        let mut file = crate::assets::g00::original_g00_layout_tests::sparse_type2_album();
++        let mut raw: Vec<u8> = file[65..]
++            .chunks(9)
++            .flat_map(|c| c[1..].iter().copied())
++            .collect();
++        let second = u32::from_le_bytes(raw[12..16].try_into().unwrap()) as usize;
++        raw[second + 20..second + 28].fill(0);
++        file.truncate(65);
++        for chunk in raw.chunks(8) {
++            file.push(0xff);
++            file.extend(chunk);
++        }
++        std::fs::write(dir.join("g00/portrait.g00"), file).unwrap();
++        let gan: Vec<u8> = [
++            10000i32, 10000, 20000, 1, 30000, 1, 30100, 1, 30101, 7, 30102, -3, 30103, 100, 999999,
++        ]
++        .into_iter()
++        .flat_map(i32::to_le_bytes)
++        .collect();
++        std::fs::write(dir.join("expression.gan"), gan).unwrap();
++        let mut ctx = CommandContext::new(dir.clone());
++        ctx.gfx
++            .object_create(
++                &mut ctx.images,
++                &mut ctx.layers,
++                1,
++                0,
++                "portrait",
++                1,
++                300,
++                200,
++                0,
++            )
++            .unwrap();
++        let (lid, sid) = ctx.gfx.object_sprite_binding(1, 0).unwrap();
++        let mut template = ctx.layers.layer(lid).unwrap().sprite(sid).unwrap().clone();
++        template.scale_x = 2.0;
++        template.scale_y = 2.0;
++        let mut sprites = vec![RenderSprite::new(Some(lid), Some(sid), template.clone())];
++        let mut obj = globals::ObjectState {
++            backend: globals::ObjectBackend::Gfx,
++            ..Default::default()
++        };
++        obj.gan.load_gan(&dir, "", "expression").unwrap();
++        obj.gan.start_anm(0, false, false);
++        obj.gan.update_time(1, 1);
++        let index = [((Some(lid), Some(sid)), 0)].into_iter().collect();
++        apply_gan_effects_recursive(
++            &mut ctx.gfx,
++            &mut ctx.images,
++            &mut sprites,
++            &index,
++            1,
++            0,
++            &mut obj,
++        );
++        let sprite = &sprites[0].sprite;
++        assert_eq!((sprite.x, sprite.y), (307, 197));
++        assert_eq!(
++            (sprite.texture_center_x, sprite.texture_center_y),
++            (-2.0, -1.0)
++        );
++        assert_eq!(
++            ctx.images.original_size(sprite.image_id.as_ref().unwrap()),
++            Some((8, 6))
++        );
++        let points = crate::render_math::sprite_quad_points(
++            sprite,
++            sprite.x as f32,
++            sprite.y as f32,
++            4.0,
++            3.0,
++            1920.0,
++            1080.0,
++        )
++        .unwrap();
++        assert_eq!((points[0].x, points[0].y), (311.0, 199.0));
++        // Stopping the animation restores the base cut from the next frame's
++        // backing sprite. No accumulated position or center correction leaks.
++        obj.gan.reset();
++        sprites[0].sprite = template;
++        apply_gan_effects_recursive(
++            &mut ctx.gfx,
++            &mut ctx.images,
++            &mut sprites,
++            &index,
++            1,
++            0,
++            &mut obj,
++        );
++        let sprite = &sprites[0].sprite;
++        assert_eq!((sprite.x, sprite.y), (300, 200));
++        assert_eq!(
++            (sprite.texture_center_x, sprite.texture_center_y),
++            (2.0, 1.0)
++        );
++    }
++}
 diff --git a/crates/siglus_scene_vm/src/runtime/ui.rs b/crates/siglus_scene_vm/src/runtime/ui.rs
-index 5fca0f3..29bee52 100644
+index 5fca0f3..f7a6c3e 100644
 --- a/crates/siglus_scene_vm/src/runtime/ui.rs
 +++ b/crates/siglus_scene_vm/src/runtime/ui.rs
-@@ -2935,6 +2935,11 @@ impl UiRuntime {
+@@ -253,6 +253,9 @@ pub const SYS_OVERLAY_TEXT_Y: i32 = 40;
+ pub struct MsgBackTextProjection {
+     pub history_index: usize,
+     pub text: String,
++    /// Voiced rows remain replayable when the configured speaker icon is
++    /// absent or clipped out of the visible item.
++    pub has_koe: bool,
+     pub x: i32,
+     pub y: i32,
+     pub width: u32,
+@@ -2935,6 +2938,11 @@ impl UiRuntime {
          self.mwnd.name.text.as_deref()
      }
 
@@ -1383,6 +1848,28 @@ index 5fca0f3..29bee52 100644
      pub fn auto_advance_due(
          &self,
          script: &ScriptRuntimeState,
+@@ -3747,6 +3755,21 @@ impl UiRuntime {
+                     return Some(action);
+                 }
+             }
++            // The original backlog treats the voiced message row as the
++            // replay target too. This matters for configurations which omit
++            // MSGBK_ITEM.KOE_BTN.FILE or place the icon outside the row.
++            for entry in &projection.text_entries {
++                if !entry.has_koe {
++                    continue;
++                }
++                let left = projection.window_x.saturating_add(entry.x);
++                let top = projection.window_y.saturating_add(entry.y);
++                let right = left.saturating_add(entry.width as i32);
++                let bottom = top.saturating_add(entry.height as i32);
++                if x >= left && x < right && y >= top && y < bottom {
++                    return Some(MsgBackHitAction::ReplayKoe(entry.history_index));
++                }
++            }
+         }
+         None
+     }
 diff --git a/crates/siglus_scene_vm/src/text_render.rs b/crates/siglus_scene_vm/src/text_render.rs
 index 9e7be41..b7da993 100644
 --- a/crates/siglus_scene_vm/src/text_render.rs
@@ -3017,158 +3504,3 @@ index 0000000..ae784e6
 +        assert!(renderer.frame.iter().all(|v| *v == 0));
 +    }
 +}
-diff --git a/crates/siglus_scene_vm/src/runtime/mod.rs b/crates/siglus_scene_vm/src/runtime/mod.rs
-index 436cca9..356141b 100644
---- a/crates/siglus_scene_vm/src/runtime/mod.rs
-+++ b/crates/siglus_scene_vm/src/runtime/mod.rs
-@@ -6381,6 +6381,7 @@ impl CommandContext {
-                     text_entries.push(ui::MsgBackTextProjection {
-                         history_index: layout_entry.history_index,
-                         text: layout_entry.text.clone(),
-+                        has_koe: !entry.koe_no_list.is_empty(),
-                         x: msg_pos,
-                         y: local_y,
-                         width: text_width,
-@@ -17112,6 +17113,106 @@ mod msg_back_voice_tests {
-         assert_eq!(ctx.ui.msg_back_hit_action(128, 62), None);
-     }
-
-+    #[test]
-+    fn backlog_voiced_text_click_replays_without_icon_or_script_progress() {
-+        let mut ctx = backlog_with_button(
-+            std::env::temp_dir().join("siglus-backlog-text-click-test"),
-+            &[(21, 4)],
-+        );
-+        ctx.globals.script.cur_koe_no = 90;
-+        ctx.globals.script.cur_chr_no = 8;
-+        ctx.globals.syscom.replay_koe = Some((90, 8));
-+        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
-+        projection.koe_buttons.clear();
-+        projection.text_entries = vec![ui::MsgBackTextProjection {
-+            history_index: 0,
-+            text: "Voiced backlog row".to_owned(),
-+            has_koe: true,
-+            x: 40,
-+            y: 30,
-+            width: 220,
-+            height: 32,
-+            style: TextStyle {
-+                color: (255, 255, 255),
-+                shadow_color: (0, 0, 0),
-+                fuchi_color: (0, 0, 0),
-+                shadow_mode: 0,
-+                shadow: false,
-+                fuchi: false,
-+                bold: false,
-+            },
-+        }];
-+
-+        assert_eq!(
-+            ctx.ui.msg_back_hit_action(180, 90),
-+            Some(ui::MsgBackHitAction::ReplayKoe(0))
-+        );
-+        ctx.on_mouse_move(180, 90);
-+        ctx.on_mouse_down(input::VmMouseButton::Left);
-+        ctx.on_mouse_up(input::VmMouseButton::Left);
-+
-+        assert!(ctx.koe.is_playing_any(), "text click must request replay");
-+        assert_eq!(ctx.msg_back_state().unwrap().history[0].koe_play_no, 1);
-+        assert_eq!(ctx.globals.script.cur_koe_no, 90);
-+        assert_eq!(ctx.globals.script.cur_chr_no, 8);
-+        assert_eq!(ctx.globals.syscom.replay_koe, Some((90, 8)));
-+        assert!(!ctx.globals.syscom.msg_back_content_dragging);
-+    }
-+
-+    #[test]
-+    fn backlog_silent_text_click_still_starts_content_drag() {
-+        let mut ctx = backlog_with_button(
-+            std::env::temp_dir().join("siglus-backlog-silent-text-test"),
-+            &[],
-+        );
-+        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
-+        projection.koe_buttons.clear();
-+        projection.text_entries = vec![ui::MsgBackTextProjection {
-+            history_index: 0,
-+            text: "Silent backlog row".to_owned(),
-+            has_koe: false,
-+            x: 40,
-+            y: 30,
-+            width: 220,
-+            height: 32,
-+            style: TextStyle {
-+                color: (255, 255, 255),
-+                shadow_color: (0, 0, 0),
-+                fuchi_color: (0, 0, 0),
-+                shadow_mode: 0,
-+                shadow: false,
-+                fuchi: false,
-+                bold: false,
-+            },
-+        }];
-+        ctx.on_mouse_move(180, 90);
-+        assert_eq!(ctx.ui.msg_back_hit_action(180, 90), None);
-+        ctx.on_mouse_down(input::VmMouseButton::Left);
-+        assert!(ctx.globals.syscom.msg_back_content_dragging);
-+        assert!(!ctx.koe.is_playing_any());
-+    }
-+
-+    #[test]
-+    fn backlog_replay_survives_close_without_touching_current_message_voice() {
-+        let mut ctx = backlog_with_button(
-+            std::env::temp_dir().join("siglus-backlog-close-test"),
-+            &[(31, 5)],
-+        );
-+        ctx.globals.script.cur_koe_no = 91;
-+        ctx.globals.script.cur_chr_no = 9;
-+        ctx.globals.syscom.replay_koe = Some((91, 9));
-+        ctx.on_mouse_move(128, 62);
-+        ctx.on_mouse_down(input::VmMouseButton::Left);
-+        assert!(ctx.koe.is_playing_any());
-+
-+        ctx.close_msg_back_proc();
-+        assert!(!ctx.globals.syscom.msg_back_open);
-+        assert!(ctx.koe.is_playing_any());
-+        assert_eq!(ctx.globals.script.cur_koe_no, 91);
-+        assert_eq!(ctx.globals.script.cur_chr_no, 9);
-+        assert_eq!(ctx.globals.syscom.replay_koe, Some((91, 9)));
-+    }
-+
-     #[test]
-     #[ignore = "requires audio output, SIGLUS_BACKLOG_TEST_GAME and SIGLUS_BACKLOG_TEST_KOE"]
-     fn backlog_voice_click_reaches_audio_output() {
-diff --git a/crates/siglus_scene_vm/src/runtime/ui.rs b/crates/siglus_scene_vm/src/runtime/ui.rs
-index 5fca0f3..38b6b80 100644
---- a/crates/siglus_scene_vm/src/runtime/ui.rs
-+++ b/crates/siglus_scene_vm/src/runtime/ui.rs
-@@ -253,6 +253,9 @@ pub const SYS_OVERLAY_TEXT_Y: i32 = 40;
- pub struct MsgBackTextProjection {
-     pub history_index: usize,
-     pub text: String,
-+    /// Voiced rows remain replayable when the configured speaker icon is
-+    /// absent or clipped out of the visible item.
-+    pub has_koe: bool,
-     pub x: i32,
-     pub y: i32,
-     pub width: u32,
-@@ -3747,6 +3750,21 @@ impl UiRuntime {
-                     return Some(action);
-                 }
-             }
-+            // The original backlog treats the voiced message row as the
-+            // replay target too. This matters for configurations which omit
-+            // MSGBK_ITEM.KOE_BTN.FILE or place the icon outside the row.
-+            for entry in &projection.text_entries {
-+                if !entry.has_koe {
-+                    continue;
-+                }
-+                let left = projection.window_x.saturating_add(entry.x);
-+                let top = projection.window_y.saturating_add(entry.y);
-+                let right = left.saturating_add(entry.width as i32);
-+                let bottom = top.saturating_add(entry.height as i32);
-+                if x >= left && x < right && y >= top && y < bottom {
-+                    return Some(MsgBackHitAction::ReplayKoe(entry.history_index));
-+                }
-+            }
-         }
-         None
-     }
