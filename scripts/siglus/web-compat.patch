@@ -3017,3 +3017,158 @@ index 0000000..ae784e6
 +        assert!(renderer.frame.iter().all(|v| *v == 0));
 +    }
 +}
+diff --git a/crates/siglus_scene_vm/src/runtime/mod.rs b/crates/siglus_scene_vm/src/runtime/mod.rs
+index 436cca9..356141b 100644
+--- a/crates/siglus_scene_vm/src/runtime/mod.rs
++++ b/crates/siglus_scene_vm/src/runtime/mod.rs
+@@ -6381,6 +6381,7 @@ impl CommandContext {
+                     text_entries.push(ui::MsgBackTextProjection {
+                         history_index: layout_entry.history_index,
+                         text: layout_entry.text.clone(),
++                        has_koe: !entry.koe_no_list.is_empty(),
+                         x: msg_pos,
+                         y: local_y,
+                         width: text_width,
+@@ -17112,6 +17113,106 @@ mod msg_back_voice_tests {
+         assert_eq!(ctx.ui.msg_back_hit_action(128, 62), None);
+     }
+
++    #[test]
++    fn backlog_voiced_text_click_replays_without_icon_or_script_progress() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-text-click-test"),
++            &[(21, 4)],
++        );
++        ctx.globals.script.cur_koe_no = 90;
++        ctx.globals.script.cur_chr_no = 8;
++        ctx.globals.syscom.replay_koe = Some((90, 8));
++        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
++        projection.koe_buttons.clear();
++        projection.text_entries = vec![ui::MsgBackTextProjection {
++            history_index: 0,
++            text: "Voiced backlog row".to_owned(),
++            has_koe: true,
++            x: 40,
++            y: 30,
++            width: 220,
++            height: 32,
++            style: TextStyle {
++                color: (255, 255, 255),
++                shadow_color: (0, 0, 0),
++                fuchi_color: (0, 0, 0),
++                shadow_mode: 0,
++                shadow: false,
++                fuchi: false,
++                bold: false,
++            },
++        }];
++
++        assert_eq!(
++            ctx.ui.msg_back_hit_action(180, 90),
++            Some(ui::MsgBackHitAction::ReplayKoe(0))
++        );
++        ctx.on_mouse_move(180, 90);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        ctx.on_mouse_up(input::VmMouseButton::Left);
++
++        assert!(ctx.koe.is_playing_any(), "text click must request replay");
++        assert_eq!(ctx.msg_back_state().unwrap().history[0].koe_play_no, 1);
++        assert_eq!(ctx.globals.script.cur_koe_no, 90);
++        assert_eq!(ctx.globals.script.cur_chr_no, 8);
++        assert_eq!(ctx.globals.syscom.replay_koe, Some((90, 8)));
++        assert!(!ctx.globals.syscom.msg_back_content_dragging);
++    }
++
++    #[test]
++    fn backlog_silent_text_click_still_starts_content_drag() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-silent-text-test"),
++            &[],
++        );
++        let projection = ctx.ui.msg_back.projection.as_mut().unwrap();
++        projection.koe_buttons.clear();
++        projection.text_entries = vec![ui::MsgBackTextProjection {
++            history_index: 0,
++            text: "Silent backlog row".to_owned(),
++            has_koe: false,
++            x: 40,
++            y: 30,
++            width: 220,
++            height: 32,
++            style: TextStyle {
++                color: (255, 255, 255),
++                shadow_color: (0, 0, 0),
++                fuchi_color: (0, 0, 0),
++                shadow_mode: 0,
++                shadow: false,
++                fuchi: false,
++                bold: false,
++            },
++        }];
++        ctx.on_mouse_move(180, 90);
++        assert_eq!(ctx.ui.msg_back_hit_action(180, 90), None);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        assert!(ctx.globals.syscom.msg_back_content_dragging);
++        assert!(!ctx.koe.is_playing_any());
++    }
++
++    #[test]
++    fn backlog_replay_survives_close_without_touching_current_message_voice() {
++        let mut ctx = backlog_with_button(
++            std::env::temp_dir().join("siglus-backlog-close-test"),
++            &[(31, 5)],
++        );
++        ctx.globals.script.cur_koe_no = 91;
++        ctx.globals.script.cur_chr_no = 9;
++        ctx.globals.syscom.replay_koe = Some((91, 9));
++        ctx.on_mouse_move(128, 62);
++        ctx.on_mouse_down(input::VmMouseButton::Left);
++        assert!(ctx.koe.is_playing_any());
++
++        ctx.close_msg_back_proc();
++        assert!(!ctx.globals.syscom.msg_back_open);
++        assert!(ctx.koe.is_playing_any());
++        assert_eq!(ctx.globals.script.cur_koe_no, 91);
++        assert_eq!(ctx.globals.script.cur_chr_no, 9);
++        assert_eq!(ctx.globals.syscom.replay_koe, Some((91, 9)));
++    }
++
+     #[test]
+     #[ignore = "requires audio output, SIGLUS_BACKLOG_TEST_GAME and SIGLUS_BACKLOG_TEST_KOE"]
+     fn backlog_voice_click_reaches_audio_output() {
+diff --git a/crates/siglus_scene_vm/src/runtime/ui.rs b/crates/siglus_scene_vm/src/runtime/ui.rs
+index 5fca0f3..38b6b80 100644
+--- a/crates/siglus_scene_vm/src/runtime/ui.rs
++++ b/crates/siglus_scene_vm/src/runtime/ui.rs
+@@ -253,6 +253,9 @@ pub const SYS_OVERLAY_TEXT_Y: i32 = 40;
+ pub struct MsgBackTextProjection {
+     pub history_index: usize,
+     pub text: String,
++    /// Voiced rows remain replayable when the configured speaker icon is
++    /// absent or clipped out of the visible item.
++    pub has_koe: bool,
+     pub x: i32,
+     pub y: i32,
+     pub width: u32,
+@@ -3747,6 +3750,21 @@ impl UiRuntime {
+                     return Some(action);
+                 }
+             }
++            // The original backlog treats the voiced message row as the
++            // replay target too. This matters for configurations which omit
++            // MSGBK_ITEM.KOE_BTN.FILE or place the icon outside the row.
++            for entry in &projection.text_entries {
++                if !entry.has_koe {
++                    continue;
++                }
++                let left = projection.window_x.saturating_add(entry.x);
++                let top = projection.window_y.saturating_add(entry.y);
++                let right = left.saturating_add(entry.width as i32);
++                let bottom = top.saturating_add(entry.height as i32);
++                if x >= left && x < right && y >= top && y < bottom {
++                    return Some(MsgBackHitAction::ReplayKoe(entry.history_index));
++                }
++            }
+         }
+         None
+     }
