@@ -105,6 +105,13 @@ pub fn format_media_time(seconds: f64) -> String {
     }
 }
 
+/// Display a filename without its final extension.
+pub fn display_title(name: &str) -> String {
+    name.rsplit_once('.')
+        .map_or(name, |(stem, _)| stem)
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

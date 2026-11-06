@@ -6,10 +6,10 @@ use revaro_core::{
     model::{File, FileKind},
 };
 
-use super::icons;
+use crate::components::icons;
 
 #[component]
-pub(super) fn FileCard(
+pub(crate) fn FileCard(
     name: String,
     detail: Signal<String>,
     #[prop(optional)] is_video: bool,
@@ -42,7 +42,7 @@ fn CardInfo(name: String, detail: Signal<String>) -> impl IntoView {
     }
 }
 
-pub(super) fn file_icon(file: &File) -> AnyView {
+pub(crate) fn file_icon(file: &File) -> AnyView {
     if file.kind == FileKind::Directory {
         view! {
             <svg class="file-type-icon folder-type-icon" viewBox="0 0 96 96" aria-hidden="true">

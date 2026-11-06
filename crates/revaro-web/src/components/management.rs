@@ -1,8 +1,9 @@
 //! Compact topbar disclosures for public links and storage/runtime status.
-use super::{
+use crate::components::{
     icons,
     menu::{ActionMenu, MenuIcon},
 };
+
 use crate::api::{self, SHARE_PAGE_SIZE, SystemStatusSummary};
 use crate::logic::{
     format::{format_date, format_size},
@@ -29,7 +30,7 @@ pub fn PublicLinks(context: Signal<String>) -> impl IntoView {
         copied.set(None);
         leptos::task::spawn_local(async move {
             loop {
-                match api::fetch_shares(page).await {
+                match api::files::fetch_shares(page).await {
                     Ok(result) if result.items.is_empty() && page > 0 => {
                         page = (page - SHARE_PAGE_SIZE).max(0)
                     }
@@ -56,7 +57,7 @@ pub fn PublicLinks(context: Signal<String>) -> impl IntoView {
         busy.set(true);
         error.set(String::new());
         leptos::task::spawn_local(async move {
-            match api::revoke_share(&id).await {
+            match api::files::revoke_share(&id).await {
                 Ok(()) => {
                     let _ = busy.try_set(false);
                     if let Some(page) = offset.try_get_untracked() {
@@ -190,7 +191,7 @@ pub fn SystemStatus(context: Signal<String>) -> impl IntoView {
                         }}
                     </div>
                     <footer class="popover-row-actions">
-                        <button class="secondary" type="button" on:click=move |_| { super::reader_cache::clear_all(); notice.set("已清理本机阅读缓存".to_owned()); }>"清理阅读缓存"</button>
+                        <button class="secondary" type="button" on:click=move |_| { crate::modules::books::cache::clear_all(); notice.set("已清理本机阅读缓存".to_owned()); }>"清理阅读缓存"</button>
                     </footer>
                     <Show when=move || !notice.get().is_empty() fallback=|| ()><p class="popover-notice" role="status">{move || notice.get()}</p></Show>
                 </div>

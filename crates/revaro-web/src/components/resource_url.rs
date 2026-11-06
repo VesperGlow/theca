@@ -2,7 +2,7 @@
 
 use revaro_core::model::File;
 
-pub(super) fn thumbnail_url(file: &File) -> String {
+pub(crate) fn thumbnail_url(file: &File) -> String {
     format!(
         "/api/files/{}/thumbnail?v={}",
         file.id,

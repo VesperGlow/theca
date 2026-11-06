@@ -1,18 +1,15 @@
 //! Personal content library, with file tools kept mounted during navigation.
-mod book_picker;
 mod cards;
 mod collections;
 mod home;
 mod loading;
-mod stack_management;
-mod stacks;
 
-use super::view_memory::{SavedView, ViewMemory, install_scroll_restore};
-pub(super) use cards::BookProgressBar;
+use crate::components::view_memory::{SavedView, ViewMemory, install_scroll_restore};
+use crate::modules::books::{StackController, StackGesture, StackManagementBar};
+use crate::modules::books::{StackDialogs, StackOperation};
+pub(crate) use cards::BookProgressBar;
 use cards::LibraryCover;
 use home::*;
-use stack_management::{StackGesture, StackManagementBar};
-use stacks::{StackDialogs, StackOperation};
 
 use leptos::prelude::*;
 use revaro_core::{
@@ -21,22 +18,22 @@ use revaro_core::{
     library::{Collection, ItemUpdate, LibraryItem},
     model::{File, FileKind},
 };
-use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen::JsCast;
 
-use super::{
-    FileBrowser,
+use crate::components::{
     dialogs::DialogBackdrop,
     file_card::{FileCard, file_icon},
     icons,
-    media::MediaPreview,
     menu::{ActionMenu, MenuIcon},
-    music_player::{MusicController, PersistentMusicPlayer},
-    reader::ReaderView,
     selection::{SelectionCheckbox, SelectionManagement, SelectionMode, install_long_press},
     selection_toolbar::{BatchActionBar, matches_collection},
     topbar::{AppNavigation, AppTopbar, TopbarActions, TopbarSearch},
-    uploads::UploadProgress,
 };
+use crate::modules::books::ReaderView;
+use crate::modules::files::FileBrowser;
+use crate::modules::files::UploadProgress;
+use crate::modules::images::MediaPreview;
+use crate::modules::music::{MusicController, PersistentMusicPlayer};
 use crate::{
     api::{self, LibraryQuery},
     browser,
@@ -80,17 +77,7 @@ fn pathname() -> String {
         .unwrap_or_default()
 }
 
-fn route(path: &str, push: bool) {
-    if let Some(window) = web_sys::window()
-        && let Ok(history) = window.history()
-    {
-        if push {
-            let _ = history.push_state_with_url(&JsValue::NULL, "", Some(path));
-        } else {
-            let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(path));
-        }
-    }
-}
+use crate::browser::route;
 
 #[component]
 pub fn ContentShell(
@@ -139,14 +126,8 @@ pub fn ContentShell(
     let collection_target = RwSignal::new(None::<CollectionTarget>);
     let selection = SelectionMode::new();
     install_long_press(selection);
-    let stack_controller = stacks::StackController::install(
-        page,
-        selected_stack,
-        items,
-        selection,
-        refresh,
-        on_logout,
-    );
+    let stack_controller =
+        StackController::install(page, selected_stack, items, selection, refresh, on_logout);
     let stack_gesture = StackGesture::install(stack_controller, selection);
     let selection_overlay = Signal::derive(move || {
         reader.get().is_some()
@@ -438,7 +419,7 @@ pub fn ContentShell(
             .unwrap_or_default();
         let revision = reader_revision.get_untracked();
         leptos::task::spawn_local_scoped_with_cancellation(async move {
-            let result = api::fetch_file(&id).await;
+            let result = api::files::fetch_file(&id).await;
             // Navigation can leave and revisit this URL while a request is pending.
             if reader_revision.try_get_untracked() != Some(revision) || pathname() != path {
                 return;
@@ -575,7 +556,7 @@ pub fn ContentShell(
                     <UploadProgress controller=upload_controller />
                 }
             })}
-            <Show when=move ||page.get()==LibraryPage::Games><super::game_library::GameLibrary query=query on_unauthorized=logout /></Show>
+            <Show when=move ||page.get()==LibraryPage::Games><crate::modules::luneri::GameLibrary query=query on_unauthorized=logout /></Show>
             <Show when=move ||!page.get().is_file_workspace() && page.get()!=LibraryPage::Games fallback=|| ()>
                 <main class="library-main" on:click=move |event| selection.exit_from_blank(event)>
                     <Show when=move ||selected_stack.get().is_empty() fallback=|| ()>
@@ -740,7 +721,7 @@ pub fn ContentShell(
             <PersistentMusicPlayer controller=music />
             <AppNavigation page=page on_navigate=navigate mobile=true />
             <Show when=move ||reader.get().is_some() fallback=|| ()>{move ||reader.get().map(|file|view!{<ReaderView file=file on_close=close_reader on_unauthorized=on_logout />})}</Show>
-            <Show when=move ||image.get().is_some() fallback=|| ()><MediaPreview selected=image items=image_items on_close=Callback::new(move |()|{image.set(None);if page.get_untracked()==LibraryPage::Home {refresh.update(|r|*r+=1);}}) on_download=Callback::new(|file:File|super::file_browser::download_file(&file)) on_move=Callback::new(move |file:File|{image.set(None);transfer.set(Some((file,false)));}) on_copy=Callback::new(move |file:File|{image.set(None);transfer.set(Some((file,true)));}) /></Show>
+            <Show when=move ||image.get().is_some() fallback=|| ()><MediaPreview selected=image items=image_items on_close=Callback::new(move |()|{image.set(None);if page.get_untracked()==LibraryPage::Home {refresh.update(|r|*r+=1);}}) on_download=Callback::new(|file:File|crate::modules::files::download_file(&file)) on_move=Callback::new(move |file:File|{image.set(None);transfer.set(Some((file,false)));}) on_copy=Callback::new(move |file:File|{image.set(None);transfer.set(Some((file,true)));}) /></Show>
             <Show when=move ||new_collection.get() ||collection_target.get().is_some() fallback=|| ()>
                 <DialogBackdrop on_close=Callback::new(move |()| {new_collection.set(false);collection_target.set(None);})><section class="modal library-collection-dialog" role="dialog" aria-modal="true" aria-label="管理集合">
                     <header><h2>{move ||format!("{}{}",if new_collection.get(){"新建"}else{"加入"},collection_page.get().collection_label())}</h2><button aria-label="关闭集合对话框" disabled=move ||collection_busy.get() on:click=move |_|{new_collection.set(false);collection_target.set(None);}>"×"</button></header>

@@ -132,7 +132,7 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 - `LocalStore` 的临时文件、fsync、原子替换和只创建派生对象语义保证崩溃与并发
   下不会暴露半成品。
 
-客户端（`crates/revaro-web/src/components/reader_cache.rs`）：
+客户端（`crates/revaro-web/src/modules/books/cache.rs`）：
 
 - 内存 `ChunkCache` 是 L1；manifest 用 `localStorage` 快速恢复，HTML chunk
   用 Cache Storage 作为 L2，避免把大段 HTML 放进同步存储。
@@ -144,8 +144,8 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 ## 8. 实施状态
 
 - Rust：`crates/revaro-reader` 负责 EPUB/TXT 解析和 flow；
-  `crates/revaro-server/src/reader_routes.rs` 负责 manifest/chunk 端点、幂等
-  构建、自愈和进度；`crates/revaro-web/src/components/reader.rs` 负责 CSS
+  `crates/revaro-server/src/modules/books/reader.rs` 负责 manifest/chunk 端点、幂等
+  构建、自愈和进度；`crates/revaro-web/src/modules/books/reader.rs` 负责 CSS
   columns、窗口、导航、偏好和生命周期；`reader_cache.rs` 负责浏览器缓存。
 - 测试：`revaro-reader` 与 `revaro-server` 覆盖 flow 不变量、locator 往返、
   spine 边界、TXT 连续性、端点契约、并发幂等和 chunk 自愈；`revaro-web` 覆盖

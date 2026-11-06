@@ -11,7 +11,7 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct PlaybackProgress {
+pub(crate) struct PlaybackProgress {
     pub revision: RwSignal<u64>,
     pub loaded_file: RwSignal<Option<String>>,
     pending: RwSignal<Option<PlaybackPosition>>,
@@ -174,13 +174,12 @@ impl PlaybackProgress {
                 return;
             }
             if self.pending.get_untracked().is_none() {
-                let saved = super::progress_outbox::pending_position(&id, &progress).unwrap_or(
-                    if progress.completed {
+                let saved = crate::components::progress_outbox::pending_position(&id, &progress)
+                    .unwrap_or(if progress.completed {
                         0.0
                     } else {
                         progress.position
-                    },
-                );
+                    });
                 self.pending.set(Some(
                     if progress.updated_at.is_some() || progress.revision > 0 {
                         PlaybackPosition::Seek(media_element_time(saved))
@@ -219,7 +218,7 @@ impl PlaybackProgress {
 }
 
 #[component]
-pub(super) fn ProgressRetry(
+pub(crate) fn ProgressRetry(
     playback: PlaybackProgress,
     file_id: Signal<String>,
     on_loaded: Callback<()>,
@@ -238,13 +237,13 @@ pub(super) fn ProgressRetry(
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum ProgressDestination {
+pub(crate) enum ProgressDestination {
     Local,
     Remote,
     Keepalive,
 }
 
-pub(super) fn persist_progress(
+pub(crate) fn persist_progress(
     playback: PlaybackProgress,
     id: &str,
     position: f64,
@@ -269,7 +268,7 @@ pub(super) fn persist_progress(
     flush_latest(playback, !matches!(destination, ProgressDestination::Local));
 }
 
-pub(super) fn new_writer() -> String {
+pub(crate) fn new_writer() -> String {
     format!(
         "{:x}-{:016x}-{:016x}",
         js_sys::Date::now() as u64,
@@ -303,7 +302,7 @@ fn flush_latest(playback: PlaybackProgress, remote: bool) {
         listening: playback.listening.get_untracked(),
     };
     let on_saved = playback.on_saved.get_untracked();
-    super::progress_outbox::enqueue(
+    crate::components::progress_outbox::enqueue(
         id,
         request,
         Some(std::sync::Arc::new(
@@ -341,7 +340,7 @@ fn flush_latest(playback: PlaybackProgress, remote: bool) {
 
 /// Polling also covers devices without push transports and retries failed
 /// history reads. Lifecycle events shorten handoff/reconnect latency.
-pub(super) fn watch_progress(
+pub(crate) fn watch_progress(
     playback: PlaybackProgress,
     file_id: Signal<String>,
     on_loaded: Callback<()>,
@@ -386,7 +385,7 @@ pub(super) fn watch_progress(
     let mut focus = browser::on_window_capture("focus", move |_| poll.run(()));
     let mut pageshow = browser::on_window_capture("pageshow", move |_| poll.run(()));
     let mut online = browser::on_window_capture("online", move |_| {
-        super::progress_outbox::retry_all();
+        crate::components::progress_outbox::retry_all();
         poll.run(());
     });
     let mut visibility = browser::on_window_capture("visibilitychange", move |_| poll.run(()));
@@ -404,14 +403,14 @@ pub(super) fn watch_progress(
     });
 }
 
-pub(super) fn stored_volume(key: &str, default: f64) -> f64 {
+pub(crate) fn stored_volume(key: &str, default: f64) -> f64 {
     browser::local_storage_get(key)
         .and_then(|value| value.parse::<f64>().ok())
         .filter(|value| value.is_finite())
         .map_or(default, |value| value.clamp(0.0, 1.0))
 }
 
-pub(super) fn clear_timer(signal: RwSignal<Option<i32>>) {
+pub(crate) fn clear_timer(signal: RwSignal<Option<i32>>) {
     if let Some(timer) = signal.get_untracked()
         && let Some(window) = web_sys::window()
     {
@@ -420,7 +419,7 @@ pub(super) fn clear_timer(signal: RwSignal<Option<i32>>) {
     signal.set(None);
 }
 
-pub(super) fn debounce<F>(signal: RwSignal<Option<i32>>, delay: i32, callback: F)
+pub(crate) fn debounce<F>(signal: RwSignal<Option<i32>>, delay: i32, callback: F)
 where
     F: Fn() + 'static,
 {
@@ -428,7 +427,7 @@ where
     schedule_timer(signal, delay, callback);
 }
 
-pub(super) fn throttle<F>(signal: RwSignal<Option<i32>>, delay: i32, callback: F)
+pub(crate) fn throttle<F>(signal: RwSignal<Option<i32>>, delay: i32, callback: F)
 where
     F: Fn() + 'static,
 {

@@ -3,7 +3,7 @@
 use super::*;
 
 #[component]
-pub(super) fn HomeDashboard(
+pub(crate) fn HomeDashboard(
     items: RwSignal<Vec<LibraryItem>>,
     refresh: RwSignal<u64>,
     on_open: Callback<File>,
@@ -72,7 +72,7 @@ pub(super) fn HomeDashboard(
             }
         });
     });
-    super::super::view_memory::install_scroll_restore(
+    crate::components::view_memory::install_scroll_restore(
         shell.scroll_restore,
         Signal::derive(move || !loading.get() && !more_loading.get()),
         Signal::derive(move || items.with(Vec::len)),

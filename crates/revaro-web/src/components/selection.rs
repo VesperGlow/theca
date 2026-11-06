@@ -7,7 +7,7 @@ use revaro_core::model::File;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use super::selection_toolbar::SelectionActions;
+use crate::components::selection_toolbar::SelectionActions;
 
 const INTERACTIVE_ELEMENTS: &str = "button,a,input,textarea,select,label,summary,details,\
     [role=button],[role=checkbox],[role=menu],[role=menuitem],[role=toolbar],\

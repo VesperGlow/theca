@@ -6,11 +6,11 @@ use wasm_bindgen::closure::Closure;
 
 use crate::{browser, logic::library::LibraryPage};
 
-use super::icons;
-use super::management::{PublicLinks, SystemStatus};
-use super::menu::{ActionMenu, MenuIcon};
-use super::selection::SelectionMode;
-use super::uploads::UiUploadController;
+use crate::components::icons;
+use crate::components::management::{PublicLinks, SystemStatus};
+use crate::components::menu::{ActionMenu, MenuIcon};
+use crate::components::selection::SelectionMode;
+use crate::modules::files::UiUploadController;
 
 /// Profile, upload and file actions injected by the persistent file workspace.
 #[derive(Clone)]

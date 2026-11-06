@@ -12,7 +12,7 @@ struct LibraryScope {
     stack: String,
 }
 
-pub(super) struct ListingController {
+pub(crate) struct ListingController {
     pub page: RwSignal<LibraryPage>,
     pub query: RwSignal<String>,
     pub sort: RwSignal<String>,
@@ -49,7 +49,7 @@ impl ListingController {
             collections,
             logout,
         } = self;
-        let snapshots = StoredValue::new(super::super::view_memory::Snapshots::<
+        let snapshots = StoredValue::new(crate::components::view_memory::Snapshots::<
             revaro_core::library::LibraryListing,
         >::new());
         let active = StoredValue::new_local(None::<web_sys::AbortController>);

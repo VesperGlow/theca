@@ -27,7 +27,9 @@ pub mod api;
 pub mod classify;
 pub mod error;
 pub mod features;
-pub mod galgame;
+pub mod luneri;
+/// Backward-compatible domain type path; Luneri owns the implementation.
+pub use luneri as galgame;
 pub mod hash;
 pub mod ids;
 pub mod keys;

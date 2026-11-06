@@ -248,7 +248,7 @@ impl MaintenanceRuntime {
             minute,
             true,
             state_job(state.clone(), |state| async move {
-                crate::library_routes::index_book_series(&state)
+                crate::modules::books::index_book_series(&state)
                     .await
                     .map_err(|error| error.message)
             }),
@@ -282,7 +282,7 @@ impl MaintenanceRuntime {
             minute.saturating_mul(5),
             true,
             state_job(state.clone(), |state| async move {
-                crate::upload_routes::recover_upload_commits(&state).await
+                crate::modules::files::recover_upload_commits(&state).await
             }),
         )
         .expect("production maintenance job names are unique");
@@ -365,7 +365,7 @@ impl MaintenanceRuntime {
                     })
                     .await
                     .map_err(|error| error.to_string())?;
-                crate::batch_download::cleanup_archives(&state).await?;
+                crate::modules::files::cleanup_archives(&state).await?;
                 state
                     .store
                     .cleanup_temporary_except(

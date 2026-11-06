@@ -210,7 +210,7 @@ pub struct AppState {
     /// Native media probing and thumbnail coordination.
     pub media: crate::media_runtime::MediaRuntime,
     /// Short-lived tickets for streaming batch downloads.
-    pub batch_download: crate::batch_download::BatchDownloadRuntime,
+    pub batch_download: crate::modules::files::BatchDownloadRuntime,
     /// Admission budgets held for the entire transfer or ZIP generation.
     pub share_slots: Arc<tokio::sync::Semaphore>,
     pub zip_slots: Arc<tokio::sync::Semaphore>,
@@ -277,7 +277,7 @@ impl AppState {
             queries: crate::query_cache::QueryRuntime::new(),
             cache,
             media: crate::media_runtime::MediaRuntime::new(),
-            batch_download: crate::batch_download::BatchDownloadRuntime::new(),
+            batch_download: crate::modules::files::BatchDownloadRuntime::new(),
             share_slots: Arc::new(tokio::sync::Semaphore::new(8)),
             zip_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             reader,

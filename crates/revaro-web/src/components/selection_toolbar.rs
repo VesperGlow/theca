@@ -4,11 +4,12 @@ use leptos::prelude::*;
 use revaro_core::classify;
 use revaro_core::model::{File, FileKind};
 
-use super::{
+use crate::components::{
     icons,
     menu::{ActionMenu, MenuIcon},
     selection::SelectionMode,
 };
+
 use crate::logic::{feedback::Feedback, format::format_size, library::LibraryPage};
 
 /// Callbacks supplied once by the persistent file workspace for every listing.
@@ -437,7 +438,7 @@ fn MobileBatchActions(selection: SelectionMode, actions: SelectionActions) -> im
     }
 }
 
-pub(super) fn matches_collection(file: &File, page: LibraryPage) -> bool {
+pub(crate) fn matches_collection(file: &File, page: LibraryPage) -> bool {
     match page {
         LibraryPage::Books => classify::is_book(file),
         LibraryPage::Music => classify::is_audio(file),

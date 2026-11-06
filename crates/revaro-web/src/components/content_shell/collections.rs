@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) struct CollectionContext {
+pub(crate) struct CollectionContext {
     pub page: RwSignal<LibraryPage>,
     pub selected_collection: RwSignal<String>,
     pub collection_target: RwSignal<Option<CollectionTarget>>,
@@ -15,7 +15,7 @@ pub(super) struct CollectionContext {
     pub logout: Callback<()>,
 }
 
-pub(super) struct CollectionController {
+pub(crate) struct CollectionController {
     pub collection_page: Signal<LibraryPage>,
     pub create: Callback<()>,
     pub add_member: Callback<String>,

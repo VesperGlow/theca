@@ -32,7 +32,7 @@ fn prefix() -> String {
     ACCOUNT.with(|account| format!("{PREFIX}{}:", account.borrow()))
 }
 
-pub(super) fn initialize(account: &str) {
+pub(crate) fn initialize(account: &str) {
     let changed = ACCOUNT.with(|value| {
         let changed = value.borrow().as_str() != account;
         *value.borrow_mut() = account.to_owned();
@@ -72,7 +72,7 @@ pub(super) fn initialize(account: &str) {
     }
 }
 
-pub(super) fn enqueue(
+pub(crate) fn enqueue(
     file: String,
     request: SaveMediaProgress,
     callback: Option<Completion>,
@@ -89,7 +89,7 @@ pub(super) fn enqueue(
     );
 }
 
-pub(super) fn enqueue_listening(
+pub(crate) fn enqueue_listening(
     write: revaro_core::progress::ListeningWrite,
     callback: Option<Completion>,
 ) {
@@ -139,7 +139,7 @@ fn enqueue_journal(journal: Journal, callback: Option<Completion>, remote: bool)
     }
 }
 
-pub(super) fn pending_position(file: &str, remote: &MediaProgress) -> Option<f64> {
+pub(crate) fn pending_position(file: &str, remote: &MediaProgress) -> Option<f64> {
     PENDING.with(|pending| {
         pending
             .borrow()
@@ -162,14 +162,14 @@ pub(super) fn pending_position(file: &str, remote: &MediaProgress) -> Option<f64
     })
 }
 
-pub(super) fn retry_all() {
+pub(crate) fn retry_all() {
     let keys = PENDING.with(|pending| pending.borrow().keys().cloned().collect::<Vec<_>>());
     for key in keys {
         send(key);
     }
 }
 
-pub(super) fn pending_listening(
+pub(crate) fn pending_listening(
     remote: &revaro_core::progress::ListeningSession,
 ) -> Option<revaro_core::progress::ListeningQueue> {
     PENDING.with(|pending| {
@@ -216,7 +216,7 @@ fn send(key: String) {
             };
             let result = if journal.queue_only {
                 if let Some(write) = &journal.request.listening {
-                    api::save_listening_session_keepalive(write)
+                    api::music::save_listening_session_keepalive(write)
                         .await
                         .map(|session| MediaProgress {
                             sequence: session.sequence,

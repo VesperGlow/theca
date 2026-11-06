@@ -1924,3 +1924,123 @@ async fn trusted_https_header_secures_both_login_and_clearing_cookies() {
         );
     }
 }
+
+/// Module composition must retain the application's one authentication boundary
+/// and shared file identity, including an existing game's source and save scope.
+#[tokio::test]
+async fn modules_share_identity_storage_and_revoke_the_same_session() {
+    let h = Harness::start().await;
+    assert!(h.cookie.starts_with("revaro_session="));
+    let (status, book) = h.json("POST", "/api/documents", serde_json::json!({
+        "parent_id":ROOT_ID,"name":"shared-book.txt","content":"第一章\n共享文件与阅读身份。"
+    })).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let book_id = book["id"].as_str().unwrap();
+    let (status, listing) = h
+        .request("GET", "/api/library/items?kind=book", None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        listing["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["file"]["id"] == book_id)
+    );
+    assert_eq!(
+        h.request("GET", &format!("/api/files/{book_id}/book"), None, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+
+    h.state
+        .store
+        .put("fixtures/game-source", b"original game bytes")
+        .await
+        .unwrap();
+    h.state.db.call(|c| {
+        c.execute("INSERT INTO files(id,parent_id,name,kind,status,created_at,updated_at) VALUES('shared-game-dir',?1,'shared-game','directory','ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",[ROOT_ID])?;
+        c.execute("INSERT INTO files(id,parent_id,name,kind,object_key,size,mime_type,status,created_at,updated_at) VALUES('shared-game-source','shared-game-dir','data.xp3','file','fixtures/game-source',19,'application/octet-stream','ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",[])?;
+        Ok(())
+    }).await.unwrap();
+    let (status, game) = h
+        .json(
+            "POST",
+            "/api/library/games",
+            serde_json::json!({
+                "file_id":"shared-game-dir","name":"Luneri","engine":"kirikiri2","entry":"data.xp3"
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let game_id = game["id"].as_str().unwrap();
+    let short_id = game["short_id"].as_str().unwrap();
+    let (status, manifest) = h
+        .request("GET", &format!("/p/{short_id}/manifest"), None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(manifest["game_id"], game_id);
+    assert!(
+        manifest["save_space"]
+            .as_str()
+            .unwrap()
+            .starts_with("revaro-private-")
+    );
+    let paths = [
+        "/api/files".to_owned(),
+        "/api/library/items?kind=image".to_owned(),
+        "/api/listening/session".to_owned(),
+        "/api/files/missing/video".to_owned(),
+        format!("/api/files/{book_id}/book"),
+        "/api/library/games".to_owned(),
+        format!("/api/library/games/{game_id}/saves"),
+        format!("/p/{short_id}/manifest"),
+    ];
+    for path in &paths {
+        let response = h.response("GET", path, None, None).await;
+        assert_ne!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+        let response = h
+            .router()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{path}");
+    }
+    assert_eq!(
+        h.request(
+            "DELETE",
+            &format!("/api/library/games/{game_id}"),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        h.state
+            .store
+            .read("fixtures/game-source", 1024)
+            .await
+            .unwrap(),
+        b"original game bytes"
+    );
+    assert_eq!(
+        h.request("GET", "/api/files/shared-game-source", None, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.request("POST", "/api/auth/logout", None, None).await.0,
+        StatusCode::NO_CONTENT
+    );
+    for path in paths {
+        assert_eq!(
+            h.request("GET", &path, None, None).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{path}"
+        );
+    }
+}

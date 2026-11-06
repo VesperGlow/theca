@@ -153,13 +153,25 @@ test('Rust bundle opens an EPUB reader, follows its TOC and restores progress', 
   expect(await page.locator('#flow [data-block]').evaluateAll(elements => elements.map(element => Number(element.getAttribute('data-block'))))).toEqual(
     Array.from({ length: 38 }, (_, index) => index),
   )
+  const firstTurnSaved = page.waitForResponse(
+    response => response.url().endsWith('/book/progress') && response.request().method() === 'PUT',
+  )
   await page.locator('#next-zone').click()
-  await page.waitForTimeout(350)
-  await expect(page.locator('#page-label')).toHaveText('14')
-  await expect(page.locator('#page-label')).toHaveAttribute('aria-label', '阅读进度 14.0%')
+  // Font availability changes where the next page starts. Check the persisted
+  // anchor and displayed progress instead of one machine's pagination value.
+  const firstTurnResponse = await firstTurnSaved
+  expect(firstTurnResponse.status()).toBe(204)
+  const firstTurnProgress = await (await page.request.get(firstTurnResponse.url())).json()
+  expect(firstTurnProgress.anchor.block).toBeGreaterThan(0)
+  expect(firstTurnProgress.percent).toBeGreaterThan(0)
+  expect(firstTurnProgress.percent).toBeLessThan(50)
+  const firstTurnText = String(Math.round(firstTurnProgress.percent))
+  const firstTurnLabel = `阅读进度 ${firstTurnProgress.percent.toFixed(1)}%`
+  await expect(page.locator('#page-label')).toHaveText(firstTurnText)
+  await expect(page.locator('#page-label')).toHaveAttribute('aria-label', firstTurnLabel)
   await page.waitForTimeout(1200)
-  await expect(page.locator('#page-label')).toHaveText('14')
-  await expect(page.locator('#page-label')).toHaveAttribute('aria-label', '阅读进度 14.0%')
+  await expect(page.locator('#page-label')).toHaveText(firstTurnText)
+  await expect(page.locator('#page-label')).toHaveAttribute('aria-label', firstTurnLabel)
 
   await page.locator('#toc-button').click()
   await expect(page.locator('#toc-drawer')).toHaveClass(/open/)

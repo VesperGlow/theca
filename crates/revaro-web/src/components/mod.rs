@@ -6,40 +6,22 @@
 
 pub mod icons;
 
-mod account;
-mod audio;
-mod audio_timeline;
-mod content_shell;
-mod dialogs;
-mod directory_picker;
-mod editor;
-pub(crate) mod editor_draft;
-mod file_browser;
-mod file_browser_header;
-mod file_card;
-mod game_library;
-mod listening_sync;
-mod login;
-mod management;
-mod media;
-mod menu;
-mod music_player;
-mod playback;
-mod progress_outbox;
-mod reader;
-pub(crate) mod reader_cache;
-mod resource_url;
-mod selection;
-mod selection_toolbar;
-mod share;
-mod temporary_link;
-mod topbar;
-mod transfer;
-mod uploads;
-mod version_history;
-mod video;
-mod view_memory;
+pub(crate) mod account;
+pub(crate) mod content_shell;
+pub(crate) mod dialogs;
+pub(crate) mod directory_picker;
+pub(crate) mod file_card;
+pub(crate) mod login;
+pub(crate) mod management;
+pub(crate) mod menu;
+pub(crate) mod playback;
+pub(crate) mod progress_outbox;
+pub(crate) mod resource_url;
+pub(crate) mod selection;
+pub(crate) mod selection_toolbar;
+pub(crate) mod topbar;
+pub(crate) mod view_memory;
 
 pub use content_shell::ContentShell;
-pub use file_browser::FileBrowser;
+
 pub use login::LoginView;

@@ -629,9 +629,11 @@ impl Database {
                     source,
                 })?;
             if migration.version == 23 {
-                crate::game_ids::backfill(&transaction).map_err(|source| DbError::Migration {
-                    name: migration.name,
-                    source,
+                crate::modules::luneri::backfill_short_ids(&transaction).map_err(|source| {
+                    DbError::Migration {
+                        name: migration.name,
+                        source,
+                    }
                 })?;
             }
             transaction
@@ -867,7 +869,10 @@ mod tests {
                 .collect::<Result<Vec<_>, _>>()
                 .unwrap();
             assert_ne!(rows[0].1, rows[1].1);
-            assert!(rows.iter().all(|r| crate::game_ids::valid_short_id(&r.1)));
+            assert!(
+                rows.iter()
+                    .all(|r| crate::modules::luneri::valid_short_id(&r.1))
+            );
             assert_eq!(c.query_row("SELECT count(*) FROM games WHERE file_id=?1 AND key_config='original-config' AND cover=x'010203' AND updated_at='original-time'",[ROOT_ID],|r| r.get::<_, i64>(0)).unwrap(),2);
             assert!(
                 c.execute("UPDATE games SET short_id='changed' WHERE id='old-one'", [])

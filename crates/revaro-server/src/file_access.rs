@@ -455,10 +455,14 @@ mod tests {
             if let Some(range) = range {
                 headers.insert(http::header::RANGE, range.parse().unwrap());
             }
-            let response =
-                crate::file_routes::serve_file(state.clone(), file.clone(), false, headers)
-                    .await
-                    .unwrap();
+            let response = crate::modules::files::service::serve_file(
+                state.clone(),
+                file.clone(),
+                false,
+                headers,
+            )
+            .await
+            .unwrap();
             assert_eq!(response.status().as_u16(), status);
             assert_eq!(response.headers()[http::header::ETAG], "\"memory-version\"");
             assert_eq!(
@@ -468,7 +472,7 @@ mod tests {
         }
         let mut headers = http::HeaderMap::new();
         headers.insert(http::header::RANGE, "bytes=10-".parse().unwrap());
-        let response = crate::file_routes::serve_file(state, file, false, headers)
+        let response = crate::modules::files::service::serve_file(state, file, false, headers)
             .await
             .unwrap();
         assert_eq!(response.status(), http::StatusCode::RANGE_NOT_SATISFIABLE);

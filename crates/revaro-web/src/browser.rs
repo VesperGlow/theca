@@ -560,3 +560,16 @@ impl Drop for OwnedListener {
         self.release();
     }
 }
+
+/// Update browser history without remounting shared application state.
+pub fn route(path: &str, push: bool) {
+    if let Some(window) = web_sys::window()
+        && let Ok(history) = window.history()
+    {
+        if push {
+            let _ = history.push_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(path));
+        } else {
+            let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(path));
+        }
+    }
+}

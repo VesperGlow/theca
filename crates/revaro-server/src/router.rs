@@ -27,9 +27,7 @@ pub fn build(state: Arc<AppState>) -> Router {
         .route("/readyz", get(ready))
         // The public share table is deliberately outside `/api`: it is reached
         // with a URL-borne token and must not require a session.
-        .merge(crate::file_routes::public_routes())
-        .merge(crate::temporary_download::public_routes())
-        .merge(crate::galgame_routes::routes())
+        .merge(crate::modules::public_routes())
         .nest("/api", api())
         .fallback(web::serve)
         .with_state(state.clone())
@@ -62,7 +60,7 @@ pub fn build_local(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/healthz", get(health))
         .route("/readyz", get(ready))
-        .nest("/api", crate::upload_routes::routes())
+        .nest("/api", crate::modules::files::local_upload_routes())
         .with_state(state.clone())
         .layer(axum::middleware::from_fn(
             crate::middleware::local_upload_access,
@@ -133,19 +131,10 @@ async fn ready(State(state): State<Arc<AppState>>) -> Result<Json<Health>, ApiEr
 fn api() -> Router<Arc<AppState>> {
     Router::new()
         .merge(crate::auth_routes::routes())
-        .merge(crate::batch_download::routes())
-        .merge(crate::file_routes::routes())
-        .merge(crate::temporary_download::routes())
-        .merge(crate::share_routes::routes())
-        .merge(crate::listing_routes::routes())
-        .merge(crate::library_routes::routes())
-        .merge(crate::game_library::routes())
-        .merge(crate::game_save_routes::routes())
-        .merge(crate::version_routes::routes())
         .merge(crate::system_routes::routes())
-        .merge(crate::media_routes::routes())
-        .merge(crate::reader_routes::routes())
-        .merge(crate::upload_routes::routes())
+        .merge(crate::modules::routes())
+        .merge(crate::services::catalog::routes())
+        .merge(crate::services::playback::routes())
         .fallback(api_not_found)
 }
 

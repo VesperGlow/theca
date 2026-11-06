@@ -1,6 +1,6 @@
 //! Shared disclosure menu, extracted from the media preview toolbar.
-use super::icons;
 use crate::browser;
+use crate::components::icons;
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;

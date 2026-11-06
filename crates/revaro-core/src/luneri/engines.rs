@@ -1,0 +1,49 @@
+//! Engine contracts shared by catalog validation and player selection.
+//! Add an adapter here and ship its isolated player assets to register an engine.
+#[derive(Debug, Clone, Copy)]
+pub struct Engine {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub player: &'static str,
+    pub entries: &'static [&'static str],
+    pub extension: Option<&'static str>,
+    pub key_config: bool,
+}
+
+mod kirikiri;
+mod siglus;
+pub const ENGINES: &[Engine] = &[kirikiri::ADAPTER, siglus::ADAPTER];
+
+pub fn find(id: &str) -> Option<&'static Engine> {
+    ENGINES.iter().find(|engine| engine.id == id)
+}
+
+impl Engine {
+    pub fn accepts(&self, entry: &str) -> bool {
+        if entry.is_empty()
+            || entry.len() > 512
+            || entry.contains(['\\', ':', '\0', '?', '#'])
+            || entry.chars().any(char::is_control)
+            || entry.split('/').any(|p| matches!(p, "" | "." | ".."))
+        {
+            return false;
+        }
+        let lower = entry.to_ascii_lowercase();
+        self.entries.contains(&lower.as_str())
+            || self.extension.is_some_and(|suffix| lower.ends_with(suffix))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adapters_accept_only_safe_supported_entries() {
+        assert!(find("kirikiri2").unwrap().accepts("日本語/data.XP3"));
+        assert!(find("siglus").unwrap().accepts("Scene.chs"));
+        for path in ["../Scene.pck", "sub/Scene.pck", "C:\\Scene.pck", "data.xp3"] {
+            assert!(!find("siglus").unwrap().accepts(path));
+        }
+        assert!(find("unsupported").is_none());
+    }
+}

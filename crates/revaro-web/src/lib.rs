@@ -30,6 +30,9 @@ mod browser;
 mod components;
 
 #[cfg(target_arch = "wasm32")]
+mod modules;
+
+#[cfg(target_arch = "wasm32")]
 pub use app::*;
 
 /// Pure, DOM-free client logic.

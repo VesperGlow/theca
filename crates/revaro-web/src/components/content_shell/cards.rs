@@ -3,14 +3,14 @@
 use super::*;
 
 #[component]
-pub(in crate::components) fn BookProgressBar(
+pub(crate) fn BookProgressBar(
     #[prop(optional_no_strip)] percent: Option<f64>,
     #[prop(optional)] file_id: Option<String>,
 ) -> impl IntoView {
     let progress = RwSignal::new(percent.filter(|p| p.is_finite() && *p > 0.0));
     if let Some(id) = file_id {
         leptos::task::spawn_local(async move {
-            if let Ok(value) = api::fetch_book_progress(&id).await {
+            if let Ok(value) = api::books::fetch_book_progress(&id).await {
                 let _ = progress.try_set(value.percent.filter(|p| p.is_finite() && *p > 0.0));
             }
         });
@@ -25,7 +25,7 @@ pub(in crate::components) fn BookProgressBar(
 }
 
 #[component]
-pub(super) fn LibraryCover(item: LibraryItem) -> impl IntoView {
+pub(crate) fn LibraryCover(item: LibraryItem) -> impl IntoView {
     let failed = RwSignal::new(false);
     let kind = item.kind.clone();
     let class = format!("library-cover {}-cover", kind);
@@ -69,7 +69,7 @@ pub(super) fn LibraryCover(item: LibraryItem) -> impl IntoView {
     if is_video && duration.get_untracked().is_none() {
         let id = item.file.id.clone();
         leptos::task::spawn_local(async move {
-            if let Ok(metadata) = api::fetch_video_media(&id).await
+            if let Ok(metadata) = api::videos::fetch_video_media(&id).await
                 && metadata.duration_ms > 0
             {
                 let _ = duration.try_set(Some(format_media_time(
@@ -93,7 +93,7 @@ pub(super) fn LibraryCover(item: LibraryItem) -> impl IntoView {
 
 /// Render up to three real covers in the explicit member order.
 #[component]
-pub(super) fn StackCover(item: LibraryItem) -> impl IntoView {
+pub(crate) fn StackCover(item: LibraryItem) -> impl IntoView {
     if let Some(stack) = &item.stack {
         let layers = stack.files.iter().take(3).enumerate().map(|(index, file)| {
             let mut cover = item.clone();

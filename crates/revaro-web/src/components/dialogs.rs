@@ -10,7 +10,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
-use super::icons;
+use crate::components::icons;
 
 /// Shared outside-click dismissal for modal surfaces, including nested dialogs.
 #[component]
@@ -327,5 +327,89 @@ pub fn RenameDialog(
                 </footer>
             </section>
         </DialogBackdrop>
+    }
+}
+
+use web_sys::{Element, KeyboardEvent};
+pub(crate) fn trap_focus(root: NodeRef<leptos::html::Section>, event: &KeyboardEvent) {
+    let Some(root) = root.get() else {
+        return;
+    };
+    let scope = root
+        .query_selector("[data-preview-sheet]")
+        .ok()
+        .flatten()
+        .filter(|sheet| {
+            web_sys::window()
+                .and_then(|window| window.get_computed_style(sheet).ok().flatten())
+                .is_some_and(|style| {
+                    style.get_property_value("position").unwrap_or_default() != "static"
+                })
+        })
+        .unwrap_or_else(|| root.clone().unchecked_into());
+    let Ok(nodes) = scope.query_selector_all(
+        "button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), [tabindex=\"0\"]"
+    ) else {
+        return;
+    };
+    let mut focusable = Vec::new();
+    for index in 0..nodes.length() {
+        let Some(node) = nodes.item(index) else {
+            continue;
+        };
+        let Ok(element) = node.dyn_into::<web_sys::HtmlElement>() else {
+            continue;
+        };
+        let element_node: Element = element.clone().unchecked_into();
+        let visible = element_node.get_client_rects().length() > 0
+            && element_node
+                .closest("[inert], [aria-hidden=\"true\"]")
+                .ok()
+                .flatten()
+                .is_none()
+            && web_sys::window()
+                .and_then(|window| window.get_computed_style(&element_node).ok().flatten())
+                .is_none_or(|style| {
+                    style.get_property_value("visibility").unwrap_or_default() != "hidden"
+                });
+        if visible {
+            focusable.push(element);
+        }
+    }
+    let Some(first) = focusable.first() else {
+        event.prevent_default();
+        let _ = root.focus();
+        return;
+    };
+    let Some(last) = focusable.last() else {
+        return;
+    };
+    let active = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.active_element());
+    let first_element = first.clone().unchecked_into::<Element>();
+    let last_element = last.clone().unchecked_into::<Element>();
+    let active_is_first = active
+        .as_ref()
+        .is_some_and(|active| active.is_same_node(Some(&first_element)));
+    let active_is_last = active
+        .as_ref()
+        .is_some_and(|active| active.is_same_node(Some(&last_element)));
+    let active_in_scope = active
+        .as_ref()
+        .is_some_and(|active| scope.contains(Some(active.unchecked_ref::<web_sys::Node>())));
+    let root_element: Element = root.clone().unchecked_into();
+    let active_is_root = active
+        .as_ref()
+        .is_some_and(|active| active.is_same_node(Some(&root_element)));
+    if (event.shift_key() && (active_is_first || active_is_root || !active_in_scope))
+        || (!event.shift_key() && (active_is_last || active_is_root || !active_in_scope))
+    {
+        event.prevent_default();
+        let _ = if event.shift_key() {
+            last.focus()
+        } else {
+            first.focus()
+        };
     }
 }

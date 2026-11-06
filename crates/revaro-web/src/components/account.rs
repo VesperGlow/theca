@@ -16,9 +16,9 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{Event, File as BrowserFile, HtmlElement, HtmlInputElement};
 
-use super::dialogs::{ActionDialog, DialogBackdrop};
-use super::icons;
 use crate::api;
+use crate::components::dialogs::{ActionDialog, DialogBackdrop};
+use crate::components::icons;
 use crate::logic::feedback::Feedback;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -660,7 +660,7 @@ pub fn AccountSettings(
             leptos::task::spawn_local(async move {
                 api::logout().await;
                 on_logout.run(());
-                super::editor_draft::clear_all();
+                crate::modules::files::drafts::clear_all();
             });
         })
     };

@@ -107,7 +107,7 @@ pub(crate) async fn file(
     }
     let file = state
         .db
-        .call(move |connection| crate::file_routes::lookup_file_any(connection, &id))
+        .call(move |connection| crate::modules::files::service::lookup_file_any(connection, &id))
         .await?;
     if state.db.revision() == revision {
         let size = serde_json::to_vec(&file)
@@ -264,7 +264,7 @@ pub async fn catalog(State(state): State<Arc<AppState>>, request: Request, next:
                 tokio::spawn(async move {
                     let _permit = permit;
                     if state.reader.work_slots.available_permits() > 1 {
-                        let _ = crate::reader_routes::load_book(state, &item.file).await;
+                        let _ = crate::modules::books::load_book(state, &item.file).await;
                     }
                 });
             }
