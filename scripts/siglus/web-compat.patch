@@ -3504,3 +3504,89 @@ index 0000000..ae784e6
 +        assert!(renderer.frame.iter().all(|v| *v == 0));
 +    }
 +}
+--- a/crates/siglus_scene_vm/src/movie/mod.rs
++++ b/crates/siglus_scene_vm/src/movie/mod.rs
+@@ -35,6 +35,11 @@
+ const MPEG_AUDIO_SEEK_MAX_PRIME_BYTES: u64 = 16 * 1024 * 1024;
+ const MPEG_VIDEO_SEEK_BACKTRACK_BYTES: u64 = 8 * 1024 * 1024;
+ const MPEG_VIDEO_SEEK_FORWARD_PROBE_BYTES: u64 = 1024 * 1024;
++/// Preview frames are retained only as a small working-set cache.  A preview
++/// is needed for OBJECT movies, but retaining every high-resolution preview
++/// encountered while a script runs would turn a bounded decode into an
++/// unbounded heap growth.
++const PREVIEW_CACHE_MAX_BYTES: usize = 32 * 1024 * 1024;
+ #[cfg(not(target_os = "vita"))]
+ const MPEG2_STREAM_CHANNEL_CAPACITY: usize = 4;
+ #[cfg(target_os = "vita")]
+@@ -1445,7 +1450,18 @@
+         } else {
+             decode_mpeg2_preview_frame(&path)?
+         };
+-        self.preview_cache.insert(path, frame.clone());
++        let frame_bytes = frame.rgba.len();
++        if frame_bytes <= PREVIEW_CACHE_MAX_BYTES {
++            let cached_bytes = self
++                .preview_cache
++                .values()
++                .map(|cached| cached.rgba.len())
++                .sum::<usize>();
++            if cached_bytes.saturating_add(frame_bytes) > PREVIEW_CACHE_MAX_BYTES {
++                self.preview_cache.clear();
++            }
++            self.preview_cache.insert(path, frame.clone());
++        }
+         Ok(frame)
+     }
+     pub fn start_audio(
+@@ -4418,12 +4434,44 @@
+     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+     {
+         let bytes = read_movie_bytes(path)?;
+-        let asset = decode_omv_asset_from_bytes(path, bytes)?;
+-        return asset
+-            .frames
+-            .into_iter()
+-            .next()
+-            .ok_or_else(|| anyhow!("omv preview frame missing: {}", path.display()));
++        let omv = read_omv_header_from_bytes(&bytes).ok();
++        let ogg_data = extract_ogg_from_bytes(&bytes)
++            .with_context(|| format!("read embedded ogg: {}", path.display()))?;
++        let mut stream = siglus_omv_decoder::TheoraVideoStream::open(Cursor::new(ogg_data))
++            .with_context(|| format!("open streaming Theora decoder: {}", path.display()))?;
++        let vinfo = stream.info();
++        let packed = stream
++            .read_video_frame()?
++            .ok_or_else(|| anyhow!("omv preview frame missing: {}", path.display()))?;
++        let display_w = omv
++            .as_ref()
++            .map(|header| header.display_width)
++            .unwrap_or(vinfo.width.max(1) as u32);
++        let display_h = omv
++            .as_ref()
++            .map(|header| header.display_height)
++            .unwrap_or(vinfo.height.max(1) as u32);
++        let (output_width, output_height) = movie_output_dimensions(display_w, display_h);
++        let rgba = convert_omv_frame_to_size(
++            &packed,
++            vinfo.frame_width,
++            vinfo.frame_height,
++            vinfo.fmt,
++            display_w as i32,
++            display_h as i32,
++            omv.as_ref()
++                .map(|header| header.theora_type)
++                .unwrap_or(siglus_assets::omv::OMV_THEORA_TYPE_YUV),
++            output_width as usize,
++            output_height as usize,
++        );
++        return Ok(Arc::new(RgbaImage {
++            width: output_width,
++            height: output_height,
++            center_x: 0,
++            center_y: 0,
++            rgba,
++        }));
+     }
+-
++
+     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
