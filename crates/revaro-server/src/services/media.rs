@@ -9,17 +9,39 @@ use std::sync::Arc;
 
 use axum::extract::{Path as PathParam, State};
 use axum::response::Response;
+use revaro_core::ApiError;
 use revaro_core::classify;
 use revaro_core::media::MediaProbe;
 use revaro_core::model::{File, FileKind, FileStatus};
 use revaro_core::{Timestamp, keys};
 use revaro_media::{MediaEngine, MediaError};
-use rusqlite::OptionalExtension;
+use rusqlite::{Connection, OptionalExtension};
 use tokio_util::sync::CancellationToken;
 
 use crate::auth::extract::AuthUser;
 use crate::modules::files::service as file_routes;
 use crate::state::AppState;
+
+/// Media rows that may carry a playback position.
+///
+/// The position is only meaningful for audio and video, and Go refused the
+/// endpoints for anything else so a client cannot use this table as arbitrary
+/// per-file key/value storage.
+pub(crate) fn require_media_file(connection: &Connection, id: &str) -> Result<File, ApiError> {
+    let file = file_routes::lookup_file(connection, id)
+        .map_err(|error| file_routes::not_found_or(error, "ready media file not found"))?;
+    if file.kind != FileKind::File
+        || file.status != FileStatus::Ready
+        || !(revaro_core::classify::is_audio(&file) || revaro_core::classify::is_video(&file))
+    {
+        return Err(ApiError::not_found("ready media file not found"));
+    }
+    Ok(file)
+}
+
+pub(crate) fn routes() -> axum::Router<Arc<AppState>> {
+    axum::Router::new().route("/files/{id}/thumbnail", axum::routing::get(thumbnail))
+}
 
 const MAX_THUMB_BYTES: usize = 512 << 10;
 const THUMB_MAX_DIMENSION: u32 = 640;
@@ -391,7 +413,19 @@ pub(crate) async fn thumbnail(
             "thumbnail is being generated",
         ));
     }
-    let Some(data) = crate::modules::images::generate_thumbnail(&state, &file).await else {
+    let data = if classify::is_epub_name(&file.name) {
+        let source = crate::modules::books::load_book(state.clone(), &file)
+            .await
+            .ok()
+            .map(|book| book.cover.clone());
+        match source {
+            Some(source) => crate::modules::images::resize_thumbnail(&state, source).await,
+            None => None,
+        }
+    } else {
+        crate::modules::images::generate_thumbnail(&state, &file).await
+    };
+    let Some(data) = data else {
         return Err(revaro_core::ApiError::not_found("no thumbnail available"));
     };
     if data.len() > MAX_THUMB_BYTES {

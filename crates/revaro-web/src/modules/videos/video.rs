@@ -31,7 +31,7 @@ fn play_video_ignoring_rejection(video: &HtmlMediaElement) {
     }
 }
 
-/// Full-screen video player mounted inside [`crate::modules::images::MediaPreview`].
+/// Full-screen video player mounted inside [`crate::components::media::MediaPreview`].
 #[component]
 pub fn VideoPlayer(
     item: File,

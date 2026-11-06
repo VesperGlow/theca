@@ -44,13 +44,15 @@ use crate::logic::format::{format_date, format_size};
 use crate::logic::routing::{folder_id, folder_url, reader_id};
 
 use crate::components::account::AccountSettings;
-use crate::components::content_shell::{BookProgressBar, ShellContext};
 use crate::components::dialogs::{ActionDialog, DialogBackdrop, RenameDialog};
 use crate::components::file_card::{FileCard, file_icon};
+use crate::components::media::MediaPreview;
 use crate::components::selection::{SelectionCheckbox, SelectionMode};
 use crate::components::selection_toolbar::{BatchActionBar, SelectionActions};
 use crate::components::topbar::TopbarActions;
+use crate::components::workspace::ShellContext;
 use crate::logic::library::LibraryPage;
+use crate::modules::books::BookProgressBar;
 use crate::modules::books::ReaderView;
 use crate::modules::files::FileBrowserHeader;
 use crate::modules::files::ShareDialog;
@@ -58,7 +60,6 @@ use crate::modules::files::TemporaryLinkDialog;
 use crate::modules::files::{DocumentEditor, EditorMode};
 use crate::modules::files::{TransferDialog, TransferMode};
 use crate::modules::files::{UploadController, UploadRefresh, UploadSurface};
-use crate::modules::images::MediaPreview;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum DialogState {

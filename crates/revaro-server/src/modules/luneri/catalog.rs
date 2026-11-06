@@ -187,9 +187,10 @@ async fn save(
     {
         return Err(ApiError::bad_request("请输入不超过 240 字节的游戏名称"));
     }
-    crate::modules::luneri::player::validate_entry_for_engine(&input.engine, &input.entry)?;
+    revaro_core::luneri::sharing::validate_entry_for_engine(&input.engine, &input.entry)?;
     if input.key_config.as_ref().is_some_and(|v| {
-        v.len() > 16384 || v.contains('\0') || (!v.is_empty() && input.engine != "siglus")
+        !revaro_core::luneri::engines::find(&input.engine)
+            .is_some_and(|adapter| adapter.accepts_key_config(v))
     }) {
         return Err(ApiError::bad_request(
             "key.toml 仅适用于 Siglus，最多 16 KiB",

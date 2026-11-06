@@ -19,6 +19,3 @@ pub(crate) use player::routes as public_routes;
 
 #[cfg(test)]
 pub(crate) use ids::valid_short_id;
-
-mod sharing;
-pub(crate) use sharing::{share_settings, validate_share_source};

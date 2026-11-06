@@ -1,15 +1,13 @@
 //! Audio/video progress with transactional ordering and atomic queue writes.
-use crate::modules::files::service::{database_error, lookup_file, not_found_or};
+use crate::modules::files::service::database_error;
+use crate::services::media::require_media_file;
 use crate::{auth::AuthUser, auth_routes::JsonBody, db::DbError, state::AppState};
 use axum::{
     Json, Router,
     extract::{FromRequest, Path as PathParam, Request, State},
     routing::get,
 };
-use revaro_core::{
-    ApiError, Timestamp,
-    model::{File, FileKind, FileStatus},
-};
+use revaro_core::{ApiError, Timestamp};
 use rusqlite::Connection;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -29,23 +27,62 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
         get(media_progress).put(save_media_progress),
     )
 }
-/// Media rows that may carry a playback position.
-///
-/// The position is only meaningful for audio and video, and Go refused the
-/// endpoints for anything else so a client cannot use this table as arbitrary
-/// per-file key/value storage.
-pub(crate) fn require_media_file(connection: &Connection, id: &str) -> Result<File, ApiError> {
-    let file = lookup_file(connection, id)
-        .map_err(|error| not_found_or(error, "ready media file not found"))?;
-    if file.kind != FileKind::File
-        || file.status != FileStatus::Ready
-        || !(revaro_core::classify::is_audio(&file) || revaro_core::classify::is_video(&file))
-    {
-        return Err(ApiError::not_found("ready media file not found"));
-    }
-    Ok(file)
+
+pub(crate) fn read_listening_session(
+    connection: &Connection,
+) -> Result<revaro_core::progress::ListeningSession, ApiError> {
+    use rusqlite::OptionalExtension as _;
+    let raw = connection
+        .query_row(
+            "SELECT value FROM settings WHERE key='listening_session_v1'",
+            [],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|error| database_error(DbError::Query(error)))?;
+    raw.map(|raw| {
+        serde_json::from_str(&raw)
+            .map_err(|_| ApiError::internal("could not read listening session"))
+    })
+    .transpose()
+    .map(|session| session.unwrap_or_default())
 }
 
+pub(crate) fn write_listening_session(
+    connection: &Connection,
+    write: &revaro_core::progress::ListeningWrite,
+) -> Result<revaro_core::progress::ListeningSession, ApiError> {
+    use revaro_core::progress::{ListeningSession, WriteDecision, decide_write};
+    let current = read_listening_session(connection)?;
+    match decide_write(&current.ordering(), &write.sync) {
+        WriteDecision::Conflict => {
+            return Err(ApiError::conflict("listening session was superseded"));
+        }
+        WriteDecision::Duplicate => return Ok(current),
+        WriteDecision::Accept => {}
+    }
+    let revision = current
+        .revision
+        .checked_add(1)
+        .filter(|value| *value <= i64::MAX as u64)
+        .ok_or_else(|| ApiError::conflict("listening revision exhausted"))?;
+    let saved = ListeningSession {
+        queue: write.queue.clone(),
+        revision,
+        writer: Some(write.sync.writer.clone()),
+        sequence: write.sync.sequence,
+    };
+    let raw = serde_json::to_string(&saved)
+        .map_err(|_| ApiError::internal("could not save listening session"))?;
+    connection
+        .execute(
+            "INSERT INTO settings(key,value,updated_at) VALUES('listening_session_v1',?1,?2) \
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at",
+            rusqlite::params![raw, Timestamp::now().to_rfc3339()],
+        )
+        .map_err(|error| database_error(DbError::Query(error)))?;
+    Ok(saved)
+}
 /// Milliseconds to whole seconds, the unit the player speaks.
 pub(crate) fn progress_response(
     position_ms: i64,
@@ -144,7 +181,7 @@ async fn save_media_progress(
         let current = read_media_progress(&tx, &id)?;
         let mut listening_revision = None;
         if let Some(listening) = &input.listening {
-            listening_revision = Some(crate::modules::music::write_listening_session(&tx, listening)?.revision);
+            listening_revision = Some(write_listening_session(&tx, listening)?.revision);
         }
 
         if let Some(sync) = &input.sync {

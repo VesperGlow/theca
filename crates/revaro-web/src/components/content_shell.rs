@@ -7,7 +7,7 @@ mod loading;
 use crate::components::view_memory::{SavedView, ViewMemory, install_scroll_restore};
 use crate::modules::books::{StackController, StackGesture, StackManagementBar};
 use crate::modules::books::{StackDialogs, StackOperation};
-pub(crate) use cards::BookProgressBar;
+
 use cards::LibraryCover;
 use home::*;
 
@@ -20,6 +20,7 @@ use revaro_core::{
 };
 use wasm_bindgen::JsCast;
 
+use crate::components::media::MediaPreview;
 use crate::components::{
     dialogs::DialogBackdrop,
     file_card::{FileCard, file_icon},
@@ -32,7 +33,6 @@ use crate::components::{
 use crate::modules::books::ReaderView;
 use crate::modules::files::FileBrowser;
 use crate::modules::files::UploadProgress;
-use crate::modules::images::MediaPreview;
 use crate::modules::music::{MusicController, PersistentMusicPlayer};
 use crate::{
     api::{self, LibraryQuery},
@@ -45,18 +45,7 @@ use crate::{
     },
 };
 
-#[derive(Clone, Copy)]
-pub struct ShellContext {
-    pub page: RwSignal<LibraryPage>,
-    pub scroll_restore: RwSignal<Option<f64>>,
-    pub remember_workspace: RwSignal<Option<Callback<()>>>,
-    pub refresh: RwSignal<u64>,
-    pub music: MusicController,
-    pub open: Callback<File>,
-    pub transfer: RwSignal<Option<(File, bool)>>,
-    pub selection: SelectionMode,
-    pub selection_overlay: Signal<bool>,
-}
+use crate::components::workspace::ShellContext;
 
 #[derive(Clone)]
 struct CollectionTarget {

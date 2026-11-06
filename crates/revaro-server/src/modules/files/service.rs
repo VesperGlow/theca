@@ -201,3 +201,14 @@ pub(crate) fn not_found_or(error: DbError, message: &'static str) -> ApiError {
         database_error(error)
     }
 }
+
+pub(crate) fn selection_ids(ids: &[String], empty: bool) -> Result<String, ApiError> {
+    if (!empty && ids.is_empty())
+        || ids.len() > 5000
+        || ids.iter().any(|id| id.is_empty() || id.len() > 128)
+        || ids.iter().collect::<std::collections::HashSet<_>>().len() != ids.len()
+    {
+        return Err(ApiError::bad_request("请选择不重复的文件，最多 5000 项"));
+    }
+    serde_json::to_string(ids).map_err(|_| ApiError::bad_request("invalid selection"))
+}

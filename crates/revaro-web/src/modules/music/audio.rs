@@ -162,7 +162,7 @@ fn AudioTranscript(
     }
 }
 
-/// Full-screen audio player mounted inside [`crate::modules::images::MediaPreview`].
+/// Full-screen audio player mounted inside [`crate::components::media::MediaPreview`].
 #[component]
 pub fn AudioPlayer(
     item: File,

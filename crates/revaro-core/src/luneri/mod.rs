@@ -39,3 +39,4 @@ pub struct GameSource {
 }
 
 pub mod engines;
+pub mod sharing;

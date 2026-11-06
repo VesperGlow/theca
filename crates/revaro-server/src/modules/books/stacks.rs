@@ -86,7 +86,7 @@ fn load_stack(c: &Connection, id: &str) -> Result<Stack, ApiError> {
 }
 
 fn add_books(tx: &Transaction<'_>, id: &str, file_ids: &[String]) -> Result<(), ApiError> {
-    let selected = crate::services::catalog::selection_ids(file_ids, true)?;
+    let selected = crate::modules::files::service::selection_ids(file_ids, true)?;
     let valid: i64 = tx.query_row("SELECT COUNT(*) FROM json_each(?1) selected CROSS JOIN files f ON f.id=selected.value JOIN library_items l ON l.file_id=f.id WHERE f.status='ready' AND f.deleted_at IS NULL AND l.kind='book'", [&selected], |r| r.get(0)).map_err(db)?;
     if valid != file_ids.len() as i64 {
         return Err(ApiError::bad_request("堆叠只能包含可用的书籍"));
@@ -225,7 +225,7 @@ async fn remove(
     state.db.call_api(move |c| {
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
         require_stack(&tx, &id)?;
-        let selected = crate::services::catalog::selection_ids(&o.file_ids,false)?;
+        let selected = crate::modules::files::service::selection_ids(&o.file_ids,false)?;
         tx.execute("DELETE FROM book_stack_items WHERE stack_id=?1 AND file_id IN (SELECT value FROM json_each(?2))", params![id,selected]).map_err(db)?;
         tx.execute("DELETE FROM book_stacks WHERE id=?1 AND NOT EXISTS(SELECT 1 FROM book_stack_items WHERE stack_id=?1)", [id]).map_err(db)?;
         tx.commit().map_err(db)?;
@@ -252,7 +252,7 @@ async fn reorder(
                 return Err(ApiError::bad_request("书籍已变化，请刷新后重新排序"));
             }
             // Reuse active members' slots, leaving temporarily unavailable books in place.
-            let selected = crate::services::catalog::selection_ids(&o.file_ids,true)?;
+            let selected = crate::modules::files::service::selection_ids(&o.file_ids,true)?;
             tx.execute("WITH slots AS MATERIALIZED (SELECT position,ROW_NUMBER() OVER (ORDER BY position,file_id)-1 AS ordinal FROM book_stack_items WHERE stack_id=?1 AND file_id IN (SELECT value FROM json_each(?2))), ordering AS MATERIALIZED (SELECT selected.value AS file_id,slots.position FROM json_each(?2) selected JOIN slots ON slots.ordinal=CAST(selected.key AS INTEGER)) UPDATE book_stack_items SET position=(SELECT position FROM ordering WHERE ordering.file_id=book_stack_items.file_id) WHERE stack_id=?1 AND file_id IN (SELECT file_id FROM ordering)",params![id,selected]).map_err(db)?;
             tx.commit().map_err(db)?;
             Ok(http::StatusCode::NO_CONTENT)

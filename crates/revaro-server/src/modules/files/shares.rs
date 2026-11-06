@@ -9,6 +9,7 @@ use axum::{
 use revaro_core::{
     ApiError, Timestamp,
     features::{ShareEntry, ShareRequest, valid_share_slug},
+    luneri::sharing::{share_settings, validate_share_source},
     model::{FileKind, FileStatus, ShareStatus},
 };
 use rusqlite::{OptionalExtension, params};
@@ -85,7 +86,7 @@ async fn create(
         return Err(ApiError::bad_request("unsupported share type"));
     }
     let is_game = kind == "galgame";
-    let (engine, entry, key_config) = crate::modules::luneri::share_settings(&input)?;
+    let (engine, entry, key_config) = share_settings(&input)?;
     let custom_slug = input.custom_slug.filter(|slug| !slug.is_empty());
     if custom_slug
         .as_deref()
@@ -117,12 +118,12 @@ async fn create(
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
         let file = lookup_file(&tx,&id).map_err(|_| ApiError::not_found("ready file not found"))?;
         if file.kind != FileKind::File || file.status != FileStatus::Ready {return Err(ApiError::not_found("ready file not found"));}
-        if is_game { crate::modules::luneri::validate_share_source(&file)?; }
+        if is_game { validate_share_source(&file)?; }
         let taken: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM shares WHERE token=?1 AND file_id<>?2)", params![token,id], |row| row.get(0)).map_err(db)?;
         if taken {
             return Err(ApiError::conflict("这个链接后缀已被使用，请换一个"));
         }
-        let key_config = if engine.as_deref() == Some("siglus") {
+        let key_config = if engine.as_deref().and_then(revaro_core::luneri::engines::find).is_some_and(|adapter| adapter.key_config) {
             match key_config {
                 Some(text) => (!text.trim().is_empty()).then_some(text),
                 None => tx.query_row("SELECT key_config FROM shares WHERE file_id=?1", [&id], |r| r.get::<_, Option<String>>(0)).optional().map_err(db)?.flatten(),

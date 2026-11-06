@@ -49,6 +49,8 @@ jobs:
       - name: Check the workspace
         # fmt + clippy (-D warnings) + the full test suite + wasm32 type-check.
         run: cargo xtask check
+      - name: Check modular-monolith boundaries
+        run: python3 scripts/check-module-boundaries.py
       - name: Audit Rust dependencies
         uses: actions/cache@v5
         with:

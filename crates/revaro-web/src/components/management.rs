@@ -191,7 +191,7 @@ pub fn SystemStatus(context: Signal<String>) -> impl IntoView {
                         }}
                     </div>
                     <footer class="popover-row-actions">
-                        <button class="secondary" type="button" on:click=move |_| { crate::modules::books::cache::clear_all(); notice.set("已清理本机阅读缓存".to_owned()); }>"清理阅读缓存"</button>
+                        <button class="secondary" type="button" on:click=move |_| { crate::modules::books::clear_reader_cache(); notice.set("已清理本机阅读缓存".to_owned()); }>"清理阅读缓存"</button>
                     </footer>
                     <Show when=move || !notice.get().is_empty() fallback=|| ()><p class="popover-notice" role="status">{move || notice.get()}</p></Show>
                 </div>

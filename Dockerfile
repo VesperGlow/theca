@@ -81,6 +81,9 @@ RUN cargo chef cook --locked --release --package revaro-server --recipe-path rec
     && cargo chef cook --locked --package xtask --recipe-path recipe.json
 
 FROM rust-dependencies AS rust-build
+# cargo-chef normalizes workspace metadata; restore the actual package version
+# and profiles before building application sources.
+COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY xtask ./xtask
 # Standalone builds retain their check gate. CI performs the same complete

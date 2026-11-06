@@ -1,7 +1,6 @@
 //! Content-library queries and virtual collections over the existing files.
 mod batch;
 mod query;
-pub(crate) use batch::ids as selection_ids;
 
 use std::sync::Arc;
 

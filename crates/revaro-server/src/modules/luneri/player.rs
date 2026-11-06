@@ -30,16 +30,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 
 #[cfg(test)]
 fn validate_entry(entry: &str) -> Result<(), ApiError> {
-    validate_entry_for_engine("kirikiri2", entry)
-}
-
-pub(crate) fn validate_entry_for_engine(engine: &str, entry: &str) -> Result<(), ApiError> {
-    if !revaro_core::luneri::engines::find(engine).is_some_and(|adapter| adapter.accepts(entry)) {
-        return Err(ApiError::bad_request(
-            "entry must be a valid relative game path inside the game ZIP",
-        ));
-    }
-    Ok(())
+    revaro_core::luneri::sharing::validate_entry_for_engine("kirikiri2", entry)
 }
 
 fn engine_player(engine: &str) -> Result<&'static str, ApiError> {

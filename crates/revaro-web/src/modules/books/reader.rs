@@ -181,7 +181,7 @@ pub fn ReaderView(
     let flow = DivRef::new();
     let runtime = Rc::new(RefCell::new(ReaderRuntime::default()));
     runtime.borrow_mut().library_refresh =
-        use_context::<crate::components::content_shell::ShellContext>().map(|c| c.refresh);
+        use_context::<crate::components::workspace::ShellContext>().map(|c| c.refresh);
 
     let stage = RwSignal::new(ReaderStage::Loading);
     let loading_text = RwSignal::new("正在读取书籍…".to_owned());

@@ -11,7 +11,6 @@ use std::sync::Arc;
 pub(crate) fn routes() -> Router<Arc<AppState>> {
     Router::new()
         .merge(files::routes())
-        .merge(images::routes())
         .merge(music::routes())
         .merge(videos::routes())
         .merge(books::routes())

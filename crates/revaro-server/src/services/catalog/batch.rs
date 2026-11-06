@@ -1,8 +1,8 @@
 //! Set-based library mutations: one request and one durable transaction per batch.
 use super::*;
+use crate::modules::files::service::selection_ids as ids;
 use revaro_core::library::{CollectionMembers, FavoriteBatch};
 use rusqlite::{Connection, params};
-use std::collections::HashSet;
 
 pub(super) fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -11,17 +11,6 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
             axum::routing::put(add).delete(remove),
         )
         .route("/library/favorites", axum::routing::patch(favorites))
-}
-
-pub(crate) fn ids(ids: &[String], empty: bool) -> Result<String, ApiError> {
-    if (!empty && ids.is_empty())
-        || ids.len() > 5000
-        || ids.iter().any(|id| id.is_empty() || id.len() > 128)
-        || ids.iter().collect::<HashSet<_>>().len() != ids.len()
-    {
-        return Err(ApiError::bad_request("请选择不重复的文件，最多 5000 项"));
-    }
-    serde_json::to_string(ids).map_err(|_| ApiError::bad_request("invalid selection"))
 }
 
 pub(super) fn add_members(c: &Connection, id: &str, file_ids: &[String]) -> Result<i64, ApiError> {

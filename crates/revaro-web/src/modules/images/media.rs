@@ -1,9 +1,8 @@
-//! The in-app image/media preview shell.
+//! Image viewer: gallery navigation, gestures and image geometry.
 //!
 //! A preview is mounted inside the authenticated browser instead of opening a
 //! second tab. This keeps the session cookie, gallery navigation and playback
-//! state in one document. Audio and video have their own player modules; this
-//! module owns the shared command surface, focus lifecycle and image geometry.
+//! state in one document. Media-type dispatch belongs to the shared preview shell.
 
 use std::collections::HashMap;
 
@@ -14,7 +13,7 @@ use revaro_core::classify;
 use revaro_core::model::File;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
-use web_sys::{Element, HtmlDetailsElement, HtmlImageElement, KeyboardEvent, PointerEvent};
+use web_sys::{Element, HtmlImageElement, KeyboardEvent, PointerEvent};
 
 use crate::browser;
 use crate::logic::format::format_size;
@@ -23,16 +22,14 @@ use crate::logic::image_geometry::{Point, Size, clamp_image_pan, fit_image, zoom
 use crate::components::dialogs::DialogBackdrop;
 use crate::components::icons;
 use crate::components::menu::{ActionMenu, MenuIcon};
-use crate::modules::music::AudioPlayer;
-use crate::modules::videos::VideoPlayer;
 
 fn has_natural_dimensions(size: Size) -> bool {
     size.width > 0.0 && size.height > 0.0
 }
 
-/// The preview for an image, audio file or video file.
+/// Image-only preview; the shared shell dispatches audio/video separately.
 #[component]
-pub fn MediaPreview(
+pub fn ImagePreview(
     selected: RwSignal<Option<File>>,
     items: RwSignal<Vec<File>>,
     on_close: Callback<()>,
@@ -60,17 +57,8 @@ pub fn MediaPreview(
     let drag = RwSignal::new(DragState::default());
     let click_timer = RwSignal::new(None::<i32>);
     let last_selected_id = StoredValue::new(String::new());
-    let shell = use_context::<crate::components::content_shell::ShellContext>();
 
-    let previous_focus = web_sys::window().and_then(|window| window.document()?.active_element());
-    let previous_overflow = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.body())
-        .map(|body| {
-            body.style()
-                .get_property_value("overflow")
-                .unwrap_or_default()
-        });
+    crate::components::dialogs::install_preview_focus(root);
 
     // Reset image-only state when the gallery changes. Audio/video children are
     // keyed by their file id and therefore get a fresh player at the same time.
@@ -84,26 +72,6 @@ pub fn MediaPreview(
                 return;
             }
             last_selected_id.set_value(file.id.clone());
-            if file.deleted_at.is_none() {
-                let id = file.id.clone();
-                leptos::task::spawn_local(async move {
-                    let result = crate::api::update_library_item(
-                        &id,
-                        &revaro_core::library::ItemUpdate {
-                            favorite: None,
-                            opened: true,
-                        },
-                    )
-                    .await;
-                    if result.is_ok()
-                        && let Some(shell) = shell
-                        && shell.page.try_get_untracked()
-                            == Some(crate::logic::library::LibraryPage::Home)
-                    {
-                        shell.refresh.update(|r| *r += 1);
-                    }
-                });
-            }
             chrome_visible.set(true);
             loading.set(classify::is_image(&file));
             image_error.set(false);
@@ -135,29 +103,16 @@ pub fn MediaPreview(
         clamp_pan(resize_pan, resize_natural, resize_size, resize_zoom);
     });
 
-    let document = web_sys::window().and_then(|window| window.document());
-    let body = document.as_ref().and_then(|document| document.body());
-    if let Some(body) = &body {
-        let _ = body.style().set_property("overflow", "hidden");
-    }
-    let root_for_mount = root;
-    let mut mounted = false;
     // NodeRef is populated after the view is inserted. The zero-delay callback
     // gives the browser one layout turn before moving focus to the dialog.
     if let Some(window) = web_sys::window() {
         let callback = Closure::once(move || {
-            if let Some(element) = root_for_mount.get() {
-                let options = web_sys::FocusOptions::new();
-                options.set_prevent_scroll(true);
-                let _ = element.focus_with_options(&options);
-            }
             update_stage_size(stage_for_resize, resize_size);
             clamp_pan(resize_pan, resize_natural, resize_size, resize_zoom);
         })
         .into_js_value();
         let _ = window
             .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
-        mounted = true;
     }
 
     on_cleanup(move || {
@@ -167,59 +122,15 @@ pub fn MediaPreview(
         {
             window.clear_timeout_with_handle(timer);
         }
-        if let Some(body) = body {
-            if let Some(previous) = previous_overflow {
-                let _ = body.style().set_property("overflow", &previous);
-            } else {
-                let _ = body.style().remove_property("overflow");
-            }
-        }
-        if mounted {
-            if let Some(element) = previous_focus {
-                if let Ok(element) = element.dyn_into::<web_sys::HtmlElement>() {
-                    if element.is_connected() {
-                        let options = web_sys::FocusOptions::new();
-                        options.set_prevent_scroll(true);
-                        let _ = element.focus_with_options(&options);
-                    }
-                }
-            }
-        }
     });
 
     let on_key = {
         let on_change = Callback::new(move |file: File| selected.set(Some(file)));
         move |event: KeyboardEvent| {
-            if event.default_prevented() {
-                return;
-            }
-            if event.key() == "Escape" {
-                if web_sys::window()
-                    .and_then(|window| window.document())
-                    .and_then(|document| document.fullscreen_element())
-                    .is_some()
-                {
-                    return;
-                }
-                if let Some(details) = root
-                    .get()
-                    .and_then(|element| element.query_selector("details[open]").ok().flatten())
-                {
-                    if let Ok(details) = details.dyn_into::<HtmlDetailsElement>() {
-                        event.prevent_default();
-                        event.stop_propagation();
-                        details.set_open(false);
-                        return;
-                    }
-                }
-                event.prevent_default();
-                event.stop_propagation();
-                on_close.run(());
-                return;
-            }
             if event.key() == "Tab" {
-                trap_focus(root, &event);
                 chrome_visible.set(true);
+            }
+            if crate::components::dialogs::preview_key(root, &event, on_close) {
                 return;
             }
             let Some(file) = selected.get_untracked() else {
@@ -712,14 +623,6 @@ pub fn MediaPreview(
                                         }>{icons::chevron_right()}</button>
                                     </Show>
                                 }.into_any()
-                            } else if classify::is_audio(&file) {
-                                view! {
-                                    <AudioPlayer item=file />
-                                }.into_any()
-                            } else if classify::is_video(&file) {
-                                view! {
-                                    <VideoPlayer item=file on_close=on_close.clone() on_download=on_download.clone() on_move=on_move.clone() on_copy=on_copy.clone() />
-                                }.into_any()
                             } else {
                                 ().into_any()
                             }
@@ -1086,5 +989,3 @@ fn preload_adjacent(selected: &File, items: &[File]) {
         }
     }
 }
-
-use crate::components::dialogs::trap_focus;

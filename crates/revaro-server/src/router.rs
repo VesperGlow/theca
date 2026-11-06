@@ -135,6 +135,7 @@ fn api() -> Router<Arc<AppState>> {
         .merge(crate::modules::routes())
         .merge(crate::services::catalog::routes())
         .merge(crate::services::playback::routes())
+        .merge(crate::services::media::routes())
         .fallback(api_not_found)
 }
 

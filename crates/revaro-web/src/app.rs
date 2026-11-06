@@ -56,8 +56,9 @@ fn App() -> impl IntoView {
         Callback::new(move |profile: Session| session.set(Some(profile)))
     };
     let on_logout = Callback::new(move |(): ()| {
-        crate::modules::files::drafts::flush_all();
-        crate::modules::books::cache::clear_all();
+        crate::modules::files::flush_drafts();
+        crate::modules::files::clear_drafts();
+        crate::modules::books::clear_reader_cache();
         session.set(None);
     });
     let on_username_changed = {
@@ -71,8 +72,8 @@ fn App() -> impl IntoView {
         Callback::new(move |username: String| {
             login_username.set(username);
             login_notice.set("密码已更新，请重新登录".to_owned());
-            crate::modules::books::cache::clear_all();
-            crate::modules::files::drafts::clear_all();
+            crate::modules::books::clear_reader_cache();
+            crate::modules::files::clear_drafts();
             session.set(None);
         })
     };

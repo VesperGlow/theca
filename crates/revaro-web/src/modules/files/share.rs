@@ -5,7 +5,10 @@
 //! sharing without leaving the file browser.
 
 use leptos::prelude::*;
-use revaro_core::model::File;
+use revaro_core::{
+    luneri::engines::{ENGINES, find},
+    model::File,
+};
 
 use crate::components::dialogs::DialogBackdrop;
 use crate::components::menu::{ActionMenu, MenuIcon};
@@ -128,11 +131,12 @@ pub fn ShareDialog(
                         <select aria-label="游戏引擎" prop:value=move || engine.get() prop:disabled=move || busy.get() on:change=move |e| {
                             let value = event_target_value(&e);
                             engine.set(value.clone());
-                            let valid = if value == "siglus" { matches!(entry.get_untracked().to_ascii_lowercase().as_str(), "scene.pck" | "scene.chs") } else { entry.get_untracked().to_ascii_lowercase().ends_with(".xp3") };
-                            if !valid { entry.set(entries.get_untracked().iter().find(|path| if value == "siglus" { matches!(path.to_ascii_lowercase().as_str(), "scene.pck" | "scene.chs") } else { path.to_ascii_lowercase().ends_with(".xp3") }).cloned().unwrap_or_default()); }
+                            let valid = find(&value).is_some_and(|adapter| adapter.accepts(&entry.get_untracked()));
+                            if !valid { entry.set(entries.get_untracked().iter().find(|path| find(&value).is_some_and(|adapter| adapter.accepts(path))).cloned().unwrap_or_default()); }
                         }>
-                            <option value="kirikiri2" prop:disabled=move || !engines.get().iter().any(|v| v == "kirikiri2")>"Kirikiri2"</option>
-                            <option value="siglus" prop:disabled=move || !engines.get().iter().any(|v| v == "siglus")>"SiglusEngine"</option>
+                            {ENGINES.iter().map(|adapter| view! {
+                                <option value=adapter.id prop:disabled=move || !engines.get().iter().any(|id| id == adapter.id)>{adapter.label}</option>
+                            }).collect_view()}
                         </select>
                     </label>
                     <div class="share-entry-picker">
@@ -143,11 +147,7 @@ pub fn ShareDialog(
                             panel_class="share-entry-options".to_owned() viewport_bound=true>
                             <div role="listbox" aria-label="游戏入口列表">
                                 {move || entries.get().into_iter().filter(|path| {
-                                    if engine.get() == "siglus" {
-                                        matches!(path.to_ascii_lowercase().as_str(), "scene.pck" | "scene.chs")
-                                    } else {
-                                        path.to_ascii_lowercase().ends_with(".xp3")
-                                    }
+                                    find(&engine.get()).is_some_and(|adapter| adapter.accepts(path))
                                 }).map(|path| {
                                     let selected_path = path.clone();
                                     let value = path.clone();
@@ -166,7 +166,7 @@ pub fn ShareDialog(
                     <Show when=move || !entries_error.get().is_empty()>
                         <p class="form-error">{move || entries_error.get()} <button type="button" on:click=move |_| load_entries.run(())>"重新读取"</button></p>
                     </Show>
-                    <Show when=move || engine.get() == "siglus">
+                    <Show when=move || find(&engine.get()).is_some_and(|adapter| adapter.key_config)>
                         <details class="share-description">
                             <summary>"游戏配置（可选）"</summary>
                             <label>"key.toml"

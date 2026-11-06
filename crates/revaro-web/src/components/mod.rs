@@ -25,3 +25,6 @@ pub(crate) mod view_memory;
 pub use content_shell::ContentShell;
 
 pub use login::LoginView;
+
+pub(crate) mod media;
+pub(crate) mod workspace;

@@ -12,6 +12,90 @@ use wasm_bindgen::closure::Closure;
 
 use crate::components::icons;
 
+/// Preview surfaces share focus/scroll lifecycle; feature modules keep their
+/// own gesture and keyboard behavior.
+pub(crate) fn install_preview_focus(root: NodeRef<leptos::html::Section>) {
+    let document = web_sys::window().and_then(|window| window.document());
+    let previous_focus = document
+        .as_ref()
+        .and_then(|document| document.active_element());
+    let body = document.as_ref().and_then(|document| document.body());
+    let previous_overflow = body.as_ref().map(|body| {
+        body.style()
+            .get_property_value("overflow")
+            .unwrap_or_default()
+    });
+    if let Some(body) = &body {
+        let _ = body.style().set_property("overflow", "hidden");
+    }
+    if let Some(window) = web_sys::window() {
+        let callback = Closure::once(move || {
+            if let Some(element) = root.get_untracked() {
+                let options = web_sys::FocusOptions::new();
+                options.set_prevent_scroll(true);
+                let _ = element.focus_with_options(&options);
+            }
+        })
+        .into_js_value();
+        let _ = window
+            .set_timeout_with_callback_and_timeout_and_arguments_0(callback.unchecked_ref(), 0);
+    }
+    on_cleanup(move || {
+        if let Some(body) = body {
+            if let Some(previous) = previous_overflow {
+                let _ = body.style().set_property("overflow", &previous);
+            } else {
+                let _ = body.style().remove_property("overflow");
+            }
+        }
+        if let Some(element) = previous_focus
+            .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok())
+            .filter(|element| element.is_connected())
+        {
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            let _ = element.focus_with_options(&options);
+        }
+    });
+}
+
+/// Returns true when the shared preview chrome consumed the key.
+pub(crate) fn preview_key(
+    root: NodeRef<leptos::html::Section>,
+    event: &web_sys::KeyboardEvent,
+    on_close: Callback<()>,
+) -> bool {
+    if event.default_prevented() {
+        return true;
+    }
+    if event.key() == "Escape" {
+        if web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.fullscreen_element())
+            .is_some()
+        {
+            return true;
+        }
+        event.prevent_default();
+        event.stop_propagation();
+        if let Some(details) = root
+            .get_untracked()
+            .and_then(|r| r.query_selector("details[open]").ok().flatten())
+            .and_then(|e| e.dyn_into::<web_sys::HtmlDetailsElement>().ok())
+        {
+            details.set_open(false);
+        } else {
+            on_close.run(());
+        }
+        return true;
+    }
+    if event.key() == "Tab" {
+        trap_focus(root, event);
+        return true;
+    }
+    false
+}
+
 /// Shared outside-click dismissal for modal surfaces, including nested dialogs.
 #[component]
 pub fn DialogBackdrop(

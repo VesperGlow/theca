@@ -19,6 +19,10 @@ pub fn find(id: &str) -> Option<&'static Engine> {
 }
 
 impl Engine {
+    pub fn accepts_key_config(&self, text: &str) -> bool {
+        text.len() <= 16384 && !text.contains('\0') && (text.is_empty() || self.key_config)
+    }
+
     pub fn accepts(&self, entry: &str) -> bool {
         if entry.is_empty()
             || entry.len() > 512
