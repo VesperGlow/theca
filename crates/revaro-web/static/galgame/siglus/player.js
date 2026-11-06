@@ -464,6 +464,7 @@ globalThis.siglusKnownFileCount = () => files.size + overlay.size;
 globalThis.siglusListDir = path => Array.from(children.get(norm(path)) || []);
 globalThis.siglusReadFile = read;
 globalThis.gameFsWrite = (path, bytes) => {
+    if (cloudSaves && !cloudSaves.isCurrent()) return;
     const key = norm(path), value = new Uint8Array(bytes);
     overlay.set(key, value);
     indexChildren(key);
@@ -474,6 +475,7 @@ globalThis.gameFsWrite = (path, bytes) => {
     if (cloudSaves) cloudSaves.queueWrite(key, value);
 };
 globalThis.gameFsRemove = path => {
+    if (cloudSaves && !cloudSaves.isCurrent()) return;
     const key = norm(path);
     overlay.delete(key);
     // Keep the IndexedDB copy until the server acknowledges the delete; a
@@ -486,7 +488,10 @@ function openDb() {
         const request = indexedDB.open(`${meta.save_space}-v2-${profile}`, 1);
         request.onupgradeneeded = () => request.result.createObjectStore('files');
         request.onerror = () => reject(request.error);
-        request.onsuccess = () => resolve(request.result);
+        request.onsuccess = () => {
+            request.result.onversionchange = () => request.result.close();
+            resolve(request.result);
+        };
     });
 }
 async function start() {
@@ -529,6 +534,7 @@ async function start() {
             }
         }
         await warmStartupResources();
+        if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
         await new Promise((resolve, reject) => {
             const request = db.transaction('files').objectStore('files').openCursor();
@@ -545,6 +551,7 @@ async function start() {
         if (globalThis.RevaroCloudSaves) {
             cloudSaves = globalThis.RevaroCloudSaves.create({
                 meta,
+                onReset: () => { overlay.clear(); db.close(); },
                 listLocal: () => new Promise(resolve => {
                     const request = db.transaction('files').objectStore('files').openCursor();
                     const result = [];
@@ -559,6 +566,7 @@ async function start() {
                     request.onerror = () => resolve(result);
                 }),
                 writeLocal: async (path, value) => {
+                    if (cloudSaves && !cloudSaves.isCurrent()) return;
                     const key = norm(path), data = new Uint8Array(value);
                     overlay.set(key, data); indexChildren(key);
                     await new Promise(resolve => {

@@ -19,7 +19,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use std::sync::Arc;
 
-use crate::{auth::AuthUser, game_library, state::AppState};
+use crate::{auth::AuthUser, state::AppState};
 
 const MAX_SAVE_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SAVE_PATH: usize = 1024;
@@ -40,6 +40,7 @@ struct SaveEntry {
 #[derive(Debug, Clone, Serialize)]
 struct SaveList {
     game_id: String,
+    generation: i64,
     revision: i64,
     files: Vec<SaveEntry>,
     conflicts: Vec<SaveConflict>,
@@ -93,14 +94,64 @@ fn owner_scope(_user: &AuthUser) -> String {
     "local-administrator-v1".to_owned()
 }
 
-fn object_key(owner: &str, game_id: &str, path: &str, content_hash: &str) -> String {
+pub(crate) fn save_space(user: &AuthUser, game_id: &str) -> String {
     format!(
-        "{SAVE_ROOT}{}/{}/files/{}/{}",
+        "revaro-private-{}",
+        sha256_hex(format!("{}:{game_id}", owner_scope(user)).as_bytes())
+    )
+}
+
+fn object_key(
+    owner: &str,
+    game_id: &str,
+    generation: i64,
+    path: &str,
+    content_hash: &str,
+) -> String {
+    format!(
+        "{SAVE_ROOT}{}/{}/generation-{generation}/files/{}/{}",
         owner_key(owner),
         game_id,
         sha256_hex(path.as_bytes()),
         content_hash,
     )
+}
+
+fn generation(c: &rusqlite::Connection, id: &str, owner: &str) -> Result<i64, ApiError> {
+    c.query_row(
+        "SELECT generation FROM game_save_generations WHERE game_id=?1 AND owner=?2",
+        params![id, owner],
+        |r| r.get(0),
+    )
+    .optional()
+    .map(|value| value.unwrap_or(0))
+    .map_err(db)
+}
+
+fn request_generation(headers: &HeaderMap) -> Result<i64, ApiError> {
+    let Some(value) = headers.get("x-save-generation") else {
+        return Ok(0);
+    };
+    value
+        .to_str()
+        .ok()
+        .and_then(|value| value.parse::<i64>().ok())
+        .filter(|value| *value >= 0)
+        .ok_or_else(|| ApiError::bad_request("无效的存档重置版本"))
+}
+
+fn check_generation(
+    c: &rusqlite::Connection,
+    id: &str,
+    owner: &str,
+    expected: i64,
+) -> Result<(), ApiError> {
+    if generation(c, id, owner)? != expected {
+        return Err(
+            ApiError::new(409, "游戏进度已重置，请重新启动游戏").with_code("save_reset".into())
+        );
+    }
+    Ok(())
 }
 
 fn revision(headers: &HeaderMap) -> Result<i64, ApiError> {
@@ -120,26 +171,24 @@ fn revision(headers: &HeaderMap) -> Result<i64, ApiError> {
         .ok_or_else(|| ApiError::bad_request("无效的存档版本"))
 }
 
-async fn authorize(state: &Arc<AppState>, id: String, user: &AuthUser) -> Result<(), ApiError> {
+async fn authorize(state: &Arc<AppState>, id: String, _user: &AuthUser) -> Result<(), ApiError> {
     // lookup_short is intentionally not used here: the public short id is a
     // navigation alias, while save ownership is tied to the immutable game id.
-    game_library::lookup(state, id)
+    // Progress management remains available when the source is unavailable.
+    state
+        .db
+        .call_api(move |c| {
+            c.query_row("SELECT 1 FROM games WHERE id=?1", [id], |_| Ok(()))
+                .optional()
+                .map_err(db)?
+                .ok_or_else(|| ApiError::not_found("游戏不存在"))
+        })
         .await
-        .map(|_| ())
-        .map_err(|error| {
-            if error.status == 404 {
-                ApiError::not_found("游戏不存在")
-            } else {
-                error
-            }
-        })?;
-    let _ = user;
-    Ok(())
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/library/games/{id}/saves", get(list))
+        .route("/library/games/{id}/saves", get(list).delete(reset))
         .route(
             "/library/games/{id}/saves/conflicts/{conflict_id}",
             get(read_conflict),
@@ -182,6 +231,8 @@ async fn list(
     state
         .db
         .call_api(move |c| {
+            let tx = c.transaction().map_err(db)?;
+            let c = &tx;
             let mut statement = c
                 .prepare(
                     "SELECT s.path,s.size,s.etag,s.revision,s.updated_at,s.content_hash,
@@ -229,6 +280,7 @@ async fn list(
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(db)?;
             Ok(SaveList {
+                generation: generation(c, &id, &owner)?,
                 game_id: id,
                 revision: max_revision,
                 files,
@@ -237,6 +289,62 @@ async fn list(
         })
         .await
         .map(axum::Json)
+}
+
+async fn reset(
+    State(state): State<Arc<AppState>>,
+    user: AuthUser,
+    Path(id): Path<String>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    authorize(&state, id.clone(), &user).await?;
+    let owner = owner_scope(&user);
+    let next = state.db.call_api({
+        let id = id.clone();
+        let owner = owner.clone();
+        move |c| {
+            let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
+            tx.execute("INSERT INTO game_save_generations(game_id,owner,generation) VALUES(?1,?2,1) ON CONFLICT(game_id,owner) DO UPDATE SET generation=generation+1", params![id, owner]).map_err(db)?;
+            // Both tables have durable object_cleanup triggers for retrying
+            // physical removal if the object store is temporarily unavailable.
+            tx.execute("DELETE FROM game_saves WHERE game_id=?1 AND owner=?2", params![id, owner]).map_err(db)?;
+            tx.execute("DELETE FROM game_save_conflicts WHERE game_id=?1 AND owner=?2", params![id, owner]).map_err(db)?;
+            let next = generation(&tx, &id, &owner)?;
+            tx.commit().map_err(db)?;
+            Ok(next)
+        }
+    }).await?;
+    let prefix = format!("{SAVE_ROOT}{}/{id}/", owner_key(&owner));
+    let cleanup_error = |error| {
+        tracing::warn!(%error, game_id = id, "reset game save object cleanup failed");
+        ApiError::unavailable("进度已重置，但云存档文件清理未完成，请重试")
+    };
+    let objects = state
+        .store
+        .list_prefix(&prefix)
+        .await
+        .map_err(cleanup_error)?;
+    let keys = objects
+        .into_iter()
+        .filter(|object| {
+            let suffix = object.key.strip_prefix(&prefix).unwrap_or("");
+            // Include pre-generation saves, but never delete a new session's writes.
+            !suffix.starts_with("generation-")
+                || suffix
+                    .strip_prefix("generation-")
+                    .and_then(|suffix| suffix.split('/').next())
+                    .and_then(|value| value.parse::<i64>().ok())
+                    .is_some_and(|value| value < next)
+        })
+        .map(|object| object.key)
+        .collect::<Vec<_>>();
+    state
+        .store
+        .delete_many(&keys)
+        .await
+        .map_err(cleanup_error)?;
+    Ok(Json(
+        serde_json::json!({"game_id": id, "generation": next, "save_space": save_space(&user, &id)}),
+    ))
 }
 
 async fn read(
@@ -327,6 +435,7 @@ async fn write(
 ) -> Result<Response, ApiError> {
     let path = validate_path(&raw_path)?;
     let base_revision = revision(&headers)?;
+    let expected_generation = request_generation(&headers)?;
     if body.len() > MAX_SAVE_BYTES {
         return Err(ApiError::payload_too_large("单个游戏存档最大 64 MiB"));
     }
@@ -334,7 +443,7 @@ async fn write(
     let owner = owner_scope(&user);
     let content_hash = sha256_hex(&body);
     let candidate_revision = base_revision.saturating_add(1);
-    let candidate_key = object_key(&owner, &id, &path, &content_hash);
+    let candidate_key = object_key(&owner, &id, expected_generation, &path, &content_hash);
     let info = state
         .store
         .put_immutable(&candidate_key, &body)
@@ -361,6 +470,7 @@ async fn write(
                 let tx = c
                     .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                     .map_err(db)?;
+                check_generation(&tx, &id, &owner, expected_generation)?;
                 let current: Option<(i64, String, String)> = tx
                     .query_row(
                         "SELECT revision,content_hash,object_key FROM game_saves WHERE game_id=?1 AND owner=?2 AND path=?3",
@@ -447,6 +557,7 @@ async fn remove(
 ) -> Result<StatusCode, ApiError> {
     let path = validate_path(&raw_path)?;
     let base_revision = revision(&headers)?;
+    let expected_generation = request_generation(&headers)?;
     authorize(&state, id.clone(), &user).await?;
     let owner = owner_scope(&user);
     let removed = state
@@ -455,6 +566,7 @@ async fn remove(
             let tx = c
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(db)?;
+            check_generation(&tx, &id, &owner, expected_generation)?;
             let current: Option<(String, i64)> = tx
                 .query_row(
                     "SELECT object_key,revision FROM game_saves WHERE game_id=?1 AND owner=?2 AND path=?3",
@@ -491,6 +603,244 @@ mod tests {
     use http_body_util::BodyExt as _;
     use tower::ServiceExt as _;
 
+    async fn save_request(
+        app: &Router,
+        method: &str,
+        uri: &str,
+        generation: i64,
+        body: &str,
+    ) -> Response {
+        app.clone()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(uri)
+                    .header("origin", "http://localhost:8080")
+                    .header("cookie", "revaro_session=save-test-session")
+                    .header("x-save-generation", generation.to_string())
+                    .body(Body::from(body.to_owned()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn json(response: Response) -> serde_json::Value {
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn reset_removes_all_save_types_and_conflicts_without_crossing_scope() {
+        let state = crate::router::tests::test_state().await;
+        let token_hash = crate::auth::token_hash("save-test-session");
+        state.db.call(move |c| {
+            c.execute("INSERT INTO settings(key,value,updated_at) VALUES('admin_username','admin','2026-01-01T00:00:00Z')", [])?;
+            c.execute("INSERT INTO sessions(id,token_hash,created_at,expires_at) VALUES('save-session',?1,'2026-01-01T00:00:00Z','2999-01-01T00:00:00Z')", [token_hash])?;
+            c.execute("INSERT INTO files(id,name,kind,object_key,size,mime_type,status,created_at,updated_at) VALUES('save-file','game.zip','file','blobs/save-file',0,'application/zip','ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')", [])?;
+            for id in ["save-game", "other-game"] {
+                c.execute("INSERT INTO games(id,file_id,name,engine,entry,key_config,updated_at,short_id) VALUES(?1,'save-file','Save game','siglus','Scene.pck','keep key.toml','2026-01-01T00:00:00Z',replace(?1,'-',''))", [id])?;
+            }
+            Ok(())
+        }).await.unwrap();
+        let app = crate::router::build(state.clone());
+        let base = "/api/library/games/save-game/saves";
+        let denied = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("DELETE")
+                    .uri(base)
+                    .header("origin", "http://localhost:8080")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            save_request(&app, "DELETE", "/api/library/games/missing/saves", 0, "")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        for path in [
+            "savedata/manual.sav",
+            "save/auto.sav",
+            "save/quick.sav",
+            "savedata/system.dat",
+        ] {
+            assert_eq!(
+                save_request(&app, "PUT", &format!("{base}/{path}"), 0, "progress")
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        }
+        let conflict = save_request(
+            &app,
+            "PUT",
+            &format!("{base}/savedata/manual.sav"),
+            0,
+            "conflicting progress",
+        )
+        .await;
+        assert_eq!(conflict.status(), StatusCode::CONFLICT);
+        let conflict_id = json(conflict).await["conflict_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            save_request(
+                &app,
+                "PUT",
+                "/api/library/games/other-game/saves/save/slot",
+                0,
+                "other game"
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        let other_owner_key = object_key("other-owner", "save-game", 0, "save/slot", "hash");
+        state
+            .store
+            .put_immutable(&other_owner_key, b"other owner")
+            .await
+            .unwrap();
+        state.db.call({
+            let key = other_owner_key.clone();
+            move |c| {
+                c.execute("INSERT INTO game_saves(game_id,owner,path,object_key,size,etag,content_hash,revision,created_at,updated_at) VALUES('save-game','other-owner','save/slot',?1,11,'etag','hash',1,'now','now')", [key])?;
+                Ok(())
+            }
+        }).await.unwrap();
+        let late_path = format!("{base}/save/in-flight.sav");
+        let (late_write, response) = tokio::join!(
+            save_request(&app, "PUT", &late_path, 0, "in-flight progress"),
+            save_request(&app, "DELETE", base, 0, "")
+        );
+        assert!(matches!(
+            late_write.status(),
+            StatusCode::OK | StatusCode::CONFLICT
+        ));
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(json(response).await["generation"], 1);
+        let list = json(save_request(&app, "GET", base, 0, "").await).await;
+        assert_eq!(list["generation"], 1);
+        assert_eq!(list["files"], serde_json::json!([]));
+        assert_eq!(list["conflicts"], serde_json::json!([]));
+        assert_eq!(
+            save_request(
+                &app,
+                "GET",
+                &format!("{base}/conflicts/{conflict_id}"),
+                0,
+                ""
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        let stale = save_request(
+            &app,
+            "PUT",
+            &format!("{base}/save/new-slot"),
+            0,
+            "stale offline progress",
+        )
+        .await;
+        assert_eq!(stale.status(), StatusCode::CONFLICT);
+        assert_eq!(json(stale).await["error"]["code"], "save_reset");
+        assert_eq!(
+            save_request(&app, "DELETE", &format!("{base}/save/quick.sav"), 0, "")
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        let private_prefix = format!(
+            "{SAVE_ROOT}{}/save-game/",
+            owner_key("local-administrator-v1")
+        );
+        assert!(
+            state
+                .store
+                .list_prefix(&private_prefix)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            save_request(
+                &app,
+                "GET",
+                "/api/library/games/other-game/saves/save/slot",
+                0,
+                ""
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            state.store.read(&other_owner_key, 64).await.unwrap(),
+            b"other owner"
+        );
+        state
+            .db
+            .call(|c| {
+                let config: String = c.query_row(
+                    "SELECT key_config FROM games WHERE id='save-game'",
+                    [],
+                    |r| r.get(0),
+                )?;
+                assert_eq!(config, "keep key.toml");
+                assert_eq!(
+                    c.query_row("SELECT COUNT(*) FROM files WHERE id='save-file'", [], |r| r
+                        .get::<_, i64>(0))?,
+                    1
+                );
+                assert_eq!(
+                    c.query_row(
+                        "SELECT COUNT(*) FROM game_saves WHERE owner='other-owner'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    1
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            save_request(
+                &app,
+                "PUT",
+                &format!("{base}/save/new-slot"),
+                1,
+                "new progress"
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
+        state
+            .db
+            .call(|c| {
+                c.execute("UPDATE files SET status='pending' WHERE id='save-file'", [])?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            json(save_request(&app, "DELETE", base, 1, "").await).await["generation"],
+            2
+        );
+        assert_eq!(
+            json(save_request(&app, "DELETE", base, 2, "").await).await["generation"],
+            3
+        );
+    }
+
     #[test]
     fn save_paths_are_normalized_without_allowing_traversal() {
         assert_eq!(
@@ -504,9 +854,9 @@ mod tests {
 
     #[test]
     fn object_keys_are_scoped_by_owner_game_and_path() {
-        let left = object_key("alice", "game-a", "save/slot", "a");
-        let right = object_key("bob", "game-a", "save/slot", "a");
-        let other_game = object_key("alice", "game-b", "save/slot", "a");
+        let left = object_key("alice", "game-a", 0, "save/slot", "a");
+        let right = object_key("bob", "game-a", 0, "save/slot", "a");
+        let other_game = object_key("alice", "game-b", 0, "save/slot", "a");
         assert_ne!(left, right);
         assert_ne!(left, other_game);
         assert!(left.starts_with(SAVE_ROOT));

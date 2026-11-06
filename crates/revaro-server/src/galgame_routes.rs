@@ -275,10 +275,14 @@ async fn library_player(
     let (g, _) = crate::game_library::lookup_short(&s, id).await?;
     static_response(s, &format!("{}/index.html", g.engine), method, headers).await
 }
-async fn library_metadata(s: &Arc<AppState>, id: String) -> Result<serde_json::Value, ApiError> {
+async fn library_metadata(
+    s: &Arc<AppState>,
+    id: String,
+    user: &crate::auth::AuthUser,
+) -> Result<serde_json::Value, ApiError> {
     let (g, f) = crate::game_library::lookup_short(s, id.clone()).await?;
     let space = revaro_core::keys::sha256_hex(format!("{}:{}", f.id, f.object_key).as_bytes());
-    let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
+    let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":crate::game_save_routes::save_space(user, &g.id),"legacy_save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
     if f.kind == revaro_core::model::FileKind::Directory {
         let files = crate::game_library::directory_files(s, f.id).await?;
         meta["directory"] = serde_json::Value::Bool(true);
@@ -288,17 +292,17 @@ async fn library_metadata(s: &Arc<AppState>, id: String) -> Result<serde_json::V
 }
 async fn library_manifest(
     State(s): State<Arc<AppState>>,
-    _u: crate::auth::AuthUser,
+    user: crate::auth::AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    library_metadata(&s, id).await.map(Json)
+    library_metadata(&s, id, &user).await.map(Json)
 }
 async fn library_index(
     State(s): State<Arc<AppState>>,
-    _u: crate::auth::AuthUser,
+    user: crate::auth::AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut meta = library_metadata(&s, id.clone()).await?;
+    let mut meta = library_metadata(&s, id.clone(), &user).await?;
     if meta.get("entries").is_none() {
         let (_, file) = crate::game_library::lookup_short(&s, id).await?;
         meta["entries"] =

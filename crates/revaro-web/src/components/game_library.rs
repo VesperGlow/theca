@@ -21,6 +21,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
     let revision = RwSignal::new(0_u64);
     let editor = RwSignal::new(None::<Option<Game>>);
     let deleting = RwSignal::new(None::<Game>);
+    let resetting = RwSignal::new(None::<Game>);
     let busy = RwSignal::new(false);
     let feedback = Callback::new(move |e: api::RequestError| {
         if e.is_unauthorized() {
@@ -83,6 +84,34 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
             busy.set(false);
         });
     });
+    let close_reset = Callback::new(move |()| {
+        if !busy.get_untracked() {
+            resetting.set(None);
+        }
+    });
+    let reset_progress = Callback::new(move |()| {
+        let Some(game) = resetting.get_untracked() else {
+            return;
+        };
+        if busy.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        error.set(String::new());
+        // Complete storage cleanup even if the library view is unmounted.
+        leptos::task::spawn_local(async move {
+            match api::reset_game_progress(&game.id).await {
+                Ok(()) => {
+                    let _ = resetting.try_set(None);
+                }
+                Err(e) if e.is_unauthorized() => on_unauthorized.run(()),
+                Err(e) => {
+                    let _ = error.try_set(e.message);
+                }
+            }
+            let _ = busy.try_set(false);
+        });
+    });
     view! {
         <main class="library-main game-library">
             <header class="game-library-heading"><div><span class="game-eyebrow">"你的故事，随时继续"</span><h1>"Galgame"</h1><p>"收藏喜欢的世界，点击封面即刻开始。"</p></div><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>{icons::plus()}"添加游戏"</button></header>
@@ -92,7 +121,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                 <Show when=move ||visible.get().is_empty()><div class="library-empty"><span>{icons::play()}</span><h2>{move ||if query.get().trim().is_empty(){"下一段故事，从这里开始"}else{"没有找到相关游戏"}}</h2><p>{move ||if query.get().trim().is_empty(){"关联文件中的游戏 ZIP 或目录，建立你的游戏收藏。"}else{"试试游戏名称、源文件名或引擎名称。"}}</p><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>"添加游戏"</button></div></Show>
                 <div class="library-grid book-grid game-grid">
                     <For each=move ||visible.get() key=|g|(g.id.clone(),g.updated_at.clone()) children=move |game| {
-                        let edit=game.clone();let delete=game.clone();let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
+                        let edit=game.clone();let delete=game.clone();let reset=game.clone();let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
                         let engine=if game.engine=="siglus"{"Siglus"}else{"Kirikiri2"};
                         let detail=format!("{} · {}",engine,if !game.available{"源文件不可用"}else if game.directory{"游戏目录"}else{"ZIP"});
                         view! {<article class="library-card game-card">
@@ -102,7 +131,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                                     <span class="game-start">{icons::play()}"开始游戏"</span>
                                 </FileCard>
                             </a>
-                            <div class="game-card-menu"><ActionMenu label="管理游戏".to_owned() icon=MenuIcon::MoreVertical><button type="button" data-close-menu="true" on:click=move |_|editor.set(Some(Some(edit.clone())))>"编辑游戏"</button><button type="button" class="danger" data-close-menu="true" on:click=move |_|{error.set(String::new());deleting.set(Some(delete.clone()));}>"移除游戏"</button></ActionMenu></div>
+                            <div class="game-card-menu"><ActionMenu label="管理游戏".to_owned() icon=MenuIcon::MoreVertical><button type="button" data-close-menu="true" on:click=move |_|editor.set(Some(Some(edit.clone())))>"编辑游戏"</button><button type="button" class="danger" data-close-menu="true" on:click=move |_|{error.set(String::new());resetting.set(Some(reset.clone()));}>"重置游戏进度"</button><button type="button" class="danger" data-close-menu="true" on:click=move |_|{error.set(String::new());deleting.set(Some(delete.clone()));}>"移除游戏"</button></ActionMenu></div>
                         </article>}
                     } />
                 </div>
@@ -110,6 +139,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
         </main>
         <Show when=move ||editor.get().is_some()>{move ||editor.get().map(|game|view!{<GameEditor game=game on_close=Callback::new(move |()|editor.set(None)) on_saved=saved on_unauthorized=on_unauthorized />})}</Show>
         <Show when=move ||deleting.get().is_some()><DialogBackdrop on_close=close_delete><section class="modal game-remove-dialog" role="dialog" aria-modal="true" aria-label="移除游戏"><header><h2>"移除游戏"</h2><button type="button" disabled=move ||busy.get() aria-label="关闭" on:click=move |_|close_delete.run(())>{icons::x()}</button></header><p>{move ||deleting.get().map(|g|format!("将「{}」从游戏库移除？原始 ZIP、目录和浏览器存档都会保留。",g.name))}</p><Show when=move ||!error.get().is_empty()><p class="form-error" role="alert">{move ||error.get()}</p></Show><footer><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|close_delete.run(())>"取消"</button><button type="button" class="danger" disabled=move ||busy.get() on:click=move |_|remove.run(())>{move ||if busy.get(){"正在移除…"}else{"移除条目"}}</button></footer></section></DialogBackdrop></Show>
+        <Show when=move ||resetting.get().is_some()><DialogBackdrop on_close=close_reset><section class="modal game-remove-dialog" role="dialog" aria-modal="true" aria-label="重置游戏进度"><header><h2>"重置游戏进度"</h2><button type="button" disabled=move ||busy.get() aria-label="关闭" on:click=move |_|close_reset.run(())>{icons::x()}</button></header><p>{move ||resetting.get().map(|g|format!("确定重置「{}」的游戏进度？",g.name))}</p><p>"此操作将永久删除此游戏的全部手动存档、自动存档、快速存档和游戏进度，包括云端及此浏览器中的存档，且无法恢复。正在运行的游戏将重新启动。"</p><Show when=move ||!error.get().is_empty()><p class="form-error" role="alert">{move ||error.get()}</p></Show><footer><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|close_reset.run(())>"取消"</button><button type="button" class="danger" disabled=move ||busy.get() on:click=move |_|reset_progress.run(())>{move ||if busy.get(){"正在重置…"}else{"确认重置"}}</button></footer></section></DialogBackdrop></Show>
     }
 }
 

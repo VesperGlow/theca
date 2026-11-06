@@ -177,6 +177,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "025_galgame_cloud_saves.sql",
         sql: include_str!("../migrations/025_galgame_cloud_saves.sql"),
     },
+    Migration {
+        version: 26,
+        name: "026_game_save_resets.sql",
+        sql: include_str!("../migrations/026_game_save_resets.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.

@@ -488,13 +488,17 @@ var gameFileReady = false;
             return new Promise(function(resolve, reject) {
                 var req = indexedDB.open(IDB_PREFIX + spaceId, 1);
                 req.onupgradeneeded = function(e) { e.target.result.createObjectStore('files'); };
-                req.onsuccess = function(e) { currentIdb = e.target.result; resolve(currentIdb); };
+                req.onsuccess = function(e) {
+                    currentIdb = e.target.result;
+                    currentIdb.onversionchange = function() { currentIdb.close(); };
+                    resolve(currentIdb);
+                };
                 req.onerror = function() { reject(req.error); };
             });
         }
 
         function idbSaveFile(path, data) {
-            if (!currentIdb) return;
+            if (!currentIdb || (cloudSaves && !cloudSaves.isCurrent())) return;
             try {
                 var tx = currentIdb.transaction('files', 'readwrite');
                 tx.objectStore('files').put(new Uint8Array(data), '/' + String(path).replace(/^\/+/, ''));
@@ -1202,14 +1206,16 @@ var gameFileReady = false;
 
         async function autoSelectSpace() {
             Module._saveSpaceId = window.REVARO_GAME.save_space;
+            if (window.RevaroCloudSaves) await window.RevaroCloudSaves.prepare(window.REVARO_GAME);
             await idbOpen(Module._saveSpaceId);
             if (window.RevaroCloudSaves) {
                 cloudSaves = window.RevaroCloudSaves.create({
                     meta: window.REVARO_GAME,
+                    onReset: function() { if (currentIdb) currentIdb.close(); currentIdb = null; },
                     listLocal: async function() { return (await idbLoadAll()).filter(function(item) { return String(item.path).replace(/^\/+/, '').indexOf('__revaro_conflicts/') !== 0; }); },
                     writeLocal: function(path, data) {
                         return new Promise(function(resolve) {
-                            if (!currentIdb) return resolve();
+                            if (!currentIdb || (cloudSaves && !cloudSaves.isCurrent())) return resolve();
                             try {
                                 var transaction = currentIdb.transaction('files', 'readwrite');
                                 transaction.objectStore('files').put(new Uint8Array(data), '/' + String(path).replace(/^\/+/, ''));
