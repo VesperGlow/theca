@@ -1870,6 +1870,19 @@ index 5fca0f3..f7a6c3e 100644
          }
          None
      }
+@@ -4210,8 +4210,11 @@
+                     };
+                 }
+                 s.x = projection.window_x + entry.x;
+                 s.y = projection.window_y + entry.y;
+-                s.order = msg_back_packed_sorter_key(projection.order, 0);
++                // Backlog text belongs to the message-window's MOJI layer.
++                // Using layer zero leaves it behind the filter and backdrop,
++                // so the generated text texture is fully painted over.
++                s.order = msg_back_packed_sorter_key(projection.order, projection.moji_layer_rep);
+                 s.alpha = 255;
+                 s.tr = 255;
+                 s.alpha_test = false;
 diff --git a/crates/siglus_scene_vm/src/text_render.rs b/crates/siglus_scene_vm/src/text_render.rs
 --- a/crates/siglus_scene_vm/src/text_render.rs
 +++ b/crates/siglus_scene_vm/src/text_render.rs
