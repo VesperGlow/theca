@@ -1,4 +1,5 @@
 import { selectRenderer } from './renderer.js';
+import { createPresentation } from '../upscale/presentation.js';
 
 const error = document.getElementById('error');
 const canvas = document.getElementById('siglus-canvas');
@@ -95,44 +96,31 @@ function resumeAudio() {
 function startSoftwareCanvas() {
     const context = canvas.getContext('2d', { alpha: false });
     if (!context) throw Error('无法创建 Canvas2D 软件画布。');
-    let image, paintedBytes, paintedRevision, paintedWidth, paintedHeight;
+    let image, paintedBytes, paintedRevision;
     const backing = document.createElement('canvas');
-    const backingContext = backing.getContext('2d', { alpha: false });
-    const resize = () => {
-        const dpr = globalThis.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
-        canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-    };
-    resize();
+    const backingContext = backing.getContext('2d');
     const paint = () => {
-        const dpr = globalThis.devicePixelRatio || 1;
-        const canvasWidth = Math.max(1, Math.round(canvas.clientWidth * dpr));
-        const canvasHeight = Math.max(1, Math.round(canvas.clientHeight * dpr));
-        if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) resize();
         const bytes = globalThis.__siglusSoftwareFrame;
         const size = globalThis.__siglusSoftwareSize;
         if (bytes && size?.length === 2) {
             const width = Number(size[0]), height = Number(size[1]);
             const revision = globalThis.__siglusSoftwareFrameRevision;
-            if (bytes === paintedBytes && revision === paintedRevision && canvas.width === paintedWidth && canvas.height === paintedHeight) {
-                requestAnimationFrame(paint);
-                return;
+            if (bytes !== paintedBytes || revision !== paintedRevision) {
+                if (!image || image.data.buffer !== bytes.buffer || image.data.byteOffset !== bytes.byteOffset
+                    || image.width !== width || image.height !== height) {
+                    image = new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength), width, height);
+                }
+                if (canvas.width !== width) canvas.width = width;
+                if (canvas.height !== height) canvas.height = height;
+                if (backing.width !== width) backing.width = width;
+                if (backing.height !== height) backing.height = height;
+                // Preserve the existing alpha composition for fades before
+                // the shared final-output pipeline sees the opaque picture.
+                backingContext.putImageData(image, 0, 0);
+                context.drawImage(backing, 0, 0);
+                window.LuneriPicture.present();
+                paintedBytes = bytes; paintedRevision = revision;
             }
-            // The published frame is already a JS-owned snapshot. Share that
-            // buffer with ImageData instead of copying another 8 MB per frame.
-            if (!image || image.data.buffer !== bytes.buffer || image.data.byteOffset !== bytes.byteOffset
-                || image.width !== width || image.height !== height) {
-                image = new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength), width, height);
-            }
-            if (backing.width !== width || backing.height !== height) { backing.width = width; backing.height = height; }
-            backingContext.putImageData(image, 0, 0);
-            context.imageSmoothingEnabled = false;
-            // Canvas2D fallback fills the CSS canvas. GPU mode keeps the
-            // engine's aspect-ratio viewport; software mode avoids large
-            // black bars on ultrawide displays where no GPU viewport exists.
-            context.drawImage(backing, 0, 0, canvas.width, canvas.height);
-            paintedBytes = bytes; paintedRevision = revision;
-            paintedWidth = canvas.width; paintedHeight = canvas.height;
         }
         requestAnimationFrame(paint);
     };
@@ -506,6 +494,11 @@ async function start() {
         const response = await fetch(`${gameBase}/index`);
         if (!response.ok) throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
         meta = await response.json();
+        window.LuneriPicture = createPresentation(canvas, meta.save_space);
+        globalThis.__revaroNativeOutput = true;
+        globalThis.__revaroPresent = () => {
+            if (siglusProbe.renderer.backend !== 'software') window.LuneriPicture.present();
+        };
         profile = norm(meta.entry) === 'scene.chs' ? 'chinese' : 'original';
         siglusProbe.profile = profile;
         for (const file of meta.entries) {

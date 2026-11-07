@@ -174,6 +174,17 @@ pub(crate) async fn static_response(
     if !matches!(
         asset,
         "bootstrap.js"
+            | "upscale/presentation.js"
+            | "upscale/presentation.css"
+            | "upscale/sr.js"
+            | "upscale/cunny/fast.js"
+            | "upscale/cunny/4x16.js"
+            | "upscale/cunny/convert.py"
+            | "upscale/cunny/CuNNy-fast-NVL.hlsl"
+            | "upscale/cunny/CuNNy-4x16-NVL.hlsl"
+            | "upscale/cunny/SOURCE.md"
+            | "upscale/cunny/COPYING"
+            | "upscale/cunny/COPYING.LESSER"
             | "cloud-saves.js"
             | "kirikiri2/index.html"
             | "kirikiri2/player.js"
@@ -779,6 +790,17 @@ mod tests {
             "/galgame/siglus/renderer.js",
             "/galgame/siglus/resource-worker.js",
             "/galgame/siglus/CPAL-LICENSE.txt",
+            "/galgame/upscale/presentation.js",
+            "/galgame/upscale/presentation.css",
+            "/galgame/upscale/sr.js",
+            "/galgame/upscale/cunny/fast.js",
+            "/galgame/upscale/cunny/4x16.js",
+            "/galgame/upscale/cunny/convert.py",
+            "/galgame/upscale/cunny/CuNNy-fast-NVL.hlsl",
+            "/galgame/upscale/cunny/CuNNy-4x16-NVL.hlsl",
+            "/galgame/upscale/cunny/SOURCE.md",
+            "/galgame/upscale/cunny/COPYING",
+            "/galgame/upscale/cunny/COPYING.LESSER",
         ] {
             // Known assets pass the allowlist even when the bundle is absent.
             assert_eq!(

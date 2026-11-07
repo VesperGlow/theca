@@ -921,7 +921,7 @@ index 261b0cd..a0ed047 100644
  use std::io::{Read, Write};
  use std::path::{Path, PathBuf};
 diff --git a/crates/siglus_scene_vm/src/render/mod.rs b/crates/siglus_scene_vm/src/render/mod.rs
-index 7948872..a4776be 100644
+index 7948872..a4bd92c 100644
 --- a/crates/siglus_scene_vm/src/render/mod.rs
 +++ b/crates/siglus_scene_vm/src/render/mod.rs
 @@ -24,6 +24,7 @@ use crate::runtime::FrameCaptureBackend;
@@ -1021,6 +1021,23 @@ index 7948872..a4776be 100644
 +            .max(1)
 +            .min(max_h.saturating_sub(y).max(1));
          self.surface_viewport = SurfaceViewport { x, y, w, h };
+     }
+
+@@ -1289,6 +1323,16 @@ impl Renderer {
+         }
+
+         frame.present();
++        #[cfg(target_arch = "wasm32")]
++        {
++            use wasm_bindgen::JsCast as _;
++            let global = js_sys::global();
++            if let Ok(callback) = js_sys::Reflect::get(&global, &"__revaroPresent".into())
++                && let Some(callback) = callback.dyn_ref::<js_sys::Function>()
++            {
++                let _ = callback.call0(&global);
++            }
++        }
+         Ok(())
      }
 
 diff --git a/crates/siglus_scene_vm/src/runtime/forms/stage.rs b/crates/siglus_scene_vm/src/runtime/forms/stage.rs
@@ -2239,7 +2256,7 @@ diff --git a/crates/siglus_scene_vm/src/text_render.rs b/crates/siglus_scene_vm/
 +    }
 +}
 diff --git a/crates/siglus_scene_vm/src/wasm_entry.rs b/crates/siglus_scene_vm/src/wasm_entry.rs
-index bf33475..e8b2e21 100644
+index bf33475..ade5e47 100644
 --- a/crates/siglus_scene_vm/src/wasm_entry.rs
 +++ b/crates/siglus_scene_vm/src/wasm_entry.rs
 @@ -7,6 +7,7 @@
@@ -2491,7 +2508,7 @@ index bf33475..e8b2e21 100644
      }
  }
 
-@@ -454,3 +531,78 @@ fn map_keycode(code: KeyCode) -> Option<VmKey> {
+@@ -454,3 +531,70 @@ fn map_keycode(code: KeyCode) -> Option<VmKey> {
          _ => None,
      }
  }
@@ -2529,33 +2546,25 @@ index bf33475..e8b2e21 100644
 +) -> (u32, u32, u32, u32) {
 +    let width = width.max(1);
 +    let height = height.max(1);
-+    // Canvas2D presents the logical frame across the entire canvas. Invert
-+    // that same per-axis scaling for input, rather than the GPU letterbox.
-+    // Otherwise visible buttons (especially small checkboxes) miss on wide
-+    // or tall windows even though clicks work at the game's aspect ratio.
-+    if host.software_stats().is_some() {
-+        host.resize_with_logical_viewport(
-+            width, height, scale_factor, logical.0, logical.1,
-+            0, 0, width, height,
-+        );
-+        return (0, 0, width, height);
-+    }
 +    let scale = (width as f64 / logical.0 as f64).min(height as f64 / logical.1 as f64);
 +    let w = (logical.0 as f64 * scale).round().max(1.0) as u32;
 +    let h = (logical.1 as f64 * scale).round().max(1.0) as u32;
 +    let x = width.saturating_sub(w) / 2;
 +    let y = height.saturating_sub(h) / 2;
-+    host.resize_with_logical_viewport(
-+        width,
-+        height,
-+        scale_factor,
-+        logical.0,
-+        logical.1,
-+        x,
-+        y,
-+        w,
-+        h,
-+    );
++    let native_output = js_sys::Reflect::get(&js_sys::global(), &"__revaroNativeOutput".into())
++        .ok().and_then(|value| value.as_bool()).unwrap_or(false);
++    if native_output {
++        // Render the composed game once at its native resolution. Keep the
++        // physical display viewport below for the existing pointer inversion.
++        host.resize_with_logical_viewport(
++            logical.0, logical.1, 1.0, logical.0, logical.1,
++            0, 0, logical.0, logical.1,
++        );
++    } else {
++        host.resize_with_logical_viewport(
++            width, height, scale_factor, logical.0, logical.1, x, y, w, h,
++        );
++    }
 +    (x, y, w, h)
 +}
 +

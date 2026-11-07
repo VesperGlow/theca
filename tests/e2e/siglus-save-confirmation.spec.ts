@@ -32,7 +32,9 @@ test('real save confirmation checkbox follows displayed pixels after resize and 
   async function click(x: number, y: number) {
     const point = await page.locator('canvas').evaluate((canvas, point) => {
       const r = canvas.getBoundingClientRect()
-      return { x: r.left + point.x * r.width / 1920, y: r.top + point.y * r.height / 1080 }
+      const scale = Math.min(r.width / 1920, r.height / 1080)
+      return { x: r.left + (r.width - 1920 * scale) / 2 + point.x * scale,
+        y: r.top + (r.height - 1080 * scale) / 2 + point.y * scale }
     }, { x, y })
     await page.mouse.move(point.x, point.y)
     await page.waitForTimeout(100)
@@ -64,13 +66,13 @@ test('real save confirmation checkbox follows displayed pixels after resize and 
   const observations = []
   for (const viewport of [{ width: 2549, height: 1242 }, { width: 900, height: 1000 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(viewport)
-    await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBe(viewport.width)
+    await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.clientWidth)).toBe(viewport.width)
     const sprite = await checkbox()
     const square = { x: sprite.position[0] - sprite.texture_center[0] + 8, y: sprite.position[1] }
     await click(square.x, square.y)
     await expect.poll(checked, 'click the displayed small square, including on a wide canvas').toBe(true)
     const ui = await page.evaluate(() => JSON.parse((window as any).__siglusUi))
-    expect(ui.viewport).toEqual([0, 0, viewport.width, viewport.height])
+    expect(ui.viewport).toEqual([0, 0, 1920, 1080])
     expect(Math.abs(ui.mouse[0] - square.x)).toBeLessThanOrEqual(2)
     expect(Math.abs(ui.mouse[1] - square.y)).toBeLessThanOrEqual(2)
     observations.push({ viewport, square, ui })
@@ -94,7 +96,7 @@ test('real save confirmation checkbox follows displayed pixels after resize and 
   await click(285, 303)
   await expect.poll(checked, 'load confirmation remains enabled independently').toBe(false)
   await page.setViewportSize({ width: 2549, height: 1242 })
-  await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBe(2549)
+  await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.clientWidth)).toBe(2549)
   const loadCheckbox = await checkbox()
   await click(loadCheckbox.position[0] - loadCheckbox.texture_center[0] + 8, loadCheckbox.position[1])
   await expect.poll(checked).toBe(true)

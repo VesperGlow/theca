@@ -333,17 +333,31 @@ var gameFileReady = false;
         (function() {
             var canvas = document.getElementById('canvas');
             var container = document.getElementById('container');
+            var nativeCanvasWidth = 0, nativeCanvasHeight = 0;
             function updateCanvasSize() {
                 var dpr = window.devicePixelRatio || 1;
                 var cssW = Math.round(container.clientWidth) || 1280;
                 var cssH = Math.round(container.clientHeight) || 720;
-                var w = Math.round(cssW * dpr);
-                var h = Math.round(cssH * dpr);
+                var state = window.RevaroPlayer?.snapshot();
+                if (!nativeCanvasWidth && state?.width > 0 && state?.height > 0) {
+                    nativeCanvasWidth = state.width;
+                    nativeCanvasHeight = state.height;
+                }
+                if (nativeCanvasWidth) {
+                    // Keep the actual input canvas at the game's aspect ratio.
+                    // SDL continues to invert its own displayed rectangle.
+                    var fit = Math.min(cssW / nativeCanvasWidth, cssH / nativeCanvasHeight);
+                    canvas.style.width = (nativeCanvasWidth * fit) + 'px';
+                    canvas.style.height = (nativeCanvasHeight * fit) + 'px';
+                }
+                var w = nativeCanvasWidth || Math.max(1, Math.round(cssW * dpr));
+                var h = nativeCanvasHeight || Math.max(1, Math.round(cssH * dpr));
                 if (canvas.width !== w || canvas.height !== h) {
                     canvas.width = w;
                     canvas.height = h;
                 }
             }
+            window.revaroUpdateCanvasSize = updateCanvasSize;
             updateCanvasSize();
             new ResizeObserver(updateCanvasSize).observe(container);
             window.addEventListener('resize', updateCanvasSize);

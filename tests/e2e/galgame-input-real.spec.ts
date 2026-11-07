@@ -139,7 +139,7 @@ test('real-game touch taps, modal hit testing and long-press cancel at DPR 2', a
     expect(Math.abs(box.y + box.height / 2 - 195)).toBeLessThan(1)
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(844)
-    expect(await page.evaluate(() => (document.getElementById('canvas') as HTMLCanvasElement).width)).toBe(1688)
+    expect(await page.evaluate(() => (document.getElementById('canvas') as HTMLCanvasElement).width)).toBe(1280)
     await page.screenshot({ path: test.info().outputPath('touch-confirm.png') })
     await page.touchscreen.tap(box.x + box.width * 0.66, box.y + box.height * 0.675)
     await expect(modal).toBeHidden()

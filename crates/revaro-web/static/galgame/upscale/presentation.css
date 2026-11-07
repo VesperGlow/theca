@@ -1,0 +1,77 @@
+#luneri-output {
+  position: fixed;
+  pointer-events: none;
+  display: block;
+  z-index: 1;
+  max-width: none;
+  max-height: none;
+}
+#luneri-output[hidden] {
+  display: none;
+}
+#luneri-picture {
+  position: fixed;
+  left: max(8px, env(safe-area-inset-left));
+  top: max(8px, env(safe-area-inset-top));
+  z-index: 40;
+  color: #eee;
+  font: 14px system-ui;
+  text-align: left;
+}
+#luneri-picture summary {
+  cursor: pointer;
+  list-style: none;
+  border: 1px solid #ffffff60;
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: #20202bcc;
+  min-height: 24px;
+}
+#luneri-picture > div {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  margin-top: 6px;
+  max-width: calc(100vw - 48px);
+  width: 280px;
+  background: #20202bf2;
+  border: 1px solid #ffffff40;
+  border-radius: 8px;
+  box-shadow: 0 8px 32px #0006;
+}
+#luneri-picture label {
+  display: grid;
+  gap: 6px;
+}
+#luneri-picture select {
+  font: inherit;
+  color: #fff;
+  background: #333340;
+  border: 1px solid #ffffff60;
+  border-radius: 4px;
+  padding: 8px;
+  min-height: 40px;
+  width: 100%;
+}
+#luneri-picture select:disabled {
+  opacity: 0.5;
+}
+#luneri-picture small {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  color: #ccc;
+}
+#luneri-picture a {
+  font-size: 12px;
+  color: #b9c7ff;
+}
+#siglus-canvas {
+  object-fit: contain;
+}
+
+.luneri-presented {
+  opacity: 0;
+}
+#canvas.revaro-modal-source + #luneri-output {
+  visibility: hidden;
+}

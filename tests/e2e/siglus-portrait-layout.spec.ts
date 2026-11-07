@@ -87,7 +87,7 @@ test('composed portraits use their original height and occupy the upper scene', 
   expect(medium.position[1]).toBe(-225)
   expect(medium.position[1]).not.toBe(result.portraits[0].position[1])
   await page.setViewportSize({ width: 2549, height: 1242 })
-  await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.width)).toBe(2549)
+  await expect.poll(() => page.locator('canvas').evaluate((c: HTMLCanvasElement) => c.clientWidth)).toBe(2549)
   await page.waitForTimeout(500)
   await page.screenshot({ path: testInfo.outputPath('medium-portrait-resized.png') })
   await writeFile(testInfo.outputPath('medium-portrait.json'), JSON.stringify(medium, null, 2))

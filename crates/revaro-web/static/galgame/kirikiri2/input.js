@@ -15,6 +15,7 @@
     const keys = new Map();
     const buttons = new Map();
     const commands = [];
+    let nativePictureSize = "";
     let state = null, modalState = null, nativeEvent = 0, scrollNative, queuedPaint = false;
     let wheelPixels = 0, wheelDirection = 0, disposed = false;
     let lastTouch = -Infinity;
@@ -104,6 +105,17 @@
             queuedPaint = false;
             const current = updateState();
             if (!current) return;
+            const pictureSize = `${current.viewWidth}x${current.viewHeight}`;
+            if (nativePictureSize !== pictureSize) {
+                nativePictureSize = pictureSize;
+                // A resize clears the GPU buffer: wait for the next complete frame.
+                window.revaroUpdateCanvasSize?.();
+                return;
+            }
+            window.revaroUpdateCanvasSize?.();
+            if (!current.modal) window.LuneriPicture?.present(canvas, {
+                x: 0, y: 0, width: canvas.width, height: canvas.height,
+            });
             if (current.modal) {
                 const source = crop(current);
                 if (panel.width !== current.width) panel.width = current.width;

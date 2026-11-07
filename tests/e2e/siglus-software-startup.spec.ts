@@ -32,13 +32,16 @@ for (const scenario of [
         const frame = (window as any).__siglusSoftwareFrame
         const size = (window as any).__siglusSoftwareSize
         if (!frame || !size) return false
-        const i = (Math.floor(size[1] * 0.2) * size[0] + Math.floor(size[0] * 0.2)) * 4
-        return frame[i] + frame[i + 1] + frame[i + 2] > 80
+        const canvas = document.querySelector('canvas') as HTMLCanvasElement
+        if (canvas.width !== size[0] || canvas.height !== size[1]) return false
+        const pixel = canvas.getContext('2d')!.getImageData(Math.floor(size[0] * .2), Math.floor(size[1] * .2), 1, 1).data
+        return Math.max(...pixel.slice(0, 3)) > 80
       }, {}, { timeout: 30_000 })
       const initial = await page.evaluate(() => {
         const frame = (window as any).__siglusSoftwareFrame
         const [width, height] = (window as any).__siglusSoftwareSize
         const canvas = document.querySelector('canvas') as HTMLCanvasElement
+        const context = canvas.getContext('2d')!
         return {
           status: JSON.parse((window as any).__siglusUi || '{}').status,
           backend: (window as any).siglusProbe.renderer.backend,
@@ -46,8 +49,9 @@ for (const scenario of [
           canvasSize: [canvas.width, canvas.height],
           cssSize: [canvas.clientWidth, canvas.clientHeight],
           pixels: [0.1, 0.5, 0.9].flatMap(y => [0.1, 0.5, 0.9].map(x => {
-            const i = (Math.floor(height * y) * width + Math.floor(width * x)) * 4
-            return { x, y, rgba: Array.from(frame.slice(i, i + 4)) as number[] }
+            // The engine buffer can contain a transparent fade. Check the
+            // opaque final canvas that the browser actually displays.
+            return { x, y, rgba: Array.from(context.getImageData(Math.floor(width * x), Math.floor(height * y), 1, 1).data) }
           })),
         }
       })
@@ -57,12 +61,14 @@ for (const scenario of [
         expect(pixel.rgba[3], `background opacity at ${pixel.x},${pixel.y}`).toBe(255)
         expect(Math.max(...pixel.rgba.slice(0, 3)), `background color at ${pixel.x},${pixel.y}`).toBeGreaterThan(80)
       }
-      // Software presentation fills the entire CSS canvas, including at a
-      // different aspect ratio and DPR. Invert precisely that displayed area.
+      // The native framebuffer stays fixed. The final display preserves its
+      // aspect ratio at every DPR; input must invert that fitted rectangle.
       await expect.poll(() => page.evaluate(() => JSON.parse((window as any).__siglusUi || '{}').viewport))
-        .toEqual([0, 0, ...initial.canvasSize])
+        .toEqual([0, 0, ...initial.frameSize])
       for (const [x, y] of [[.17, .33], [.83, .67]]) {
-        await page.mouse.move(scenario.width * x, scenario.height * y)
+        const scale = Math.min(scenario.width / initial.frameSize[0], scenario.height / initial.frameSize[1])
+        const displayW = initial.frameSize[0] * scale, displayH = initial.frameSize[1] * scale
+        await page.mouse.move((scenario.width - displayW) / 2 + displayW * x, (scenario.height - displayH) / 2 + displayH * y)
         await expect.poll(async () => {
           const point = await page.evaluate(() => JSON.parse((window as any).__siglusUi || '{}').mouse)
           if (!point) return false
