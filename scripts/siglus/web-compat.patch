@@ -1871,13 +1871,13 @@ index 5fca0f3..f7a6c3e 100644
          None
      }
 diff --git a/crates/siglus_scene_vm/src/text_render.rs b/crates/siglus_scene_vm/src/text_render.rs
-index 9e7be41..b7da993 100644
 --- a/crates/siglus_scene_vm/src/text_render.rs
 +++ b/crates/siglus_scene_vm/src/text_render.rs
-@@ -14,6 +14,102 @@ use std::sync::{Mutex, OnceLock};
+@@ -13,6 +13,146 @@
+ use std::sync::{Mutex, OnceLock};
 
  static MISSING_CONFIGURED_FONTS_LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
++
 +// Browser games have no system font directory. Discover the game's own fonts
 +// through the VFS and lazily parse them if the selected face lacks a glyph.
 +// Keep the configured face for every character that it can render.
@@ -1908,12 +1908,50 @@ index 9e7be41..b7da993 100644
 +            }
 +        }
 +    }
++    if font.glyph_id(ch).0 == 0 {
++        let fallback = embedded_cjk_font();
++        if fallback.glyph_id(ch).0 != 0 {
++            return fallback.clone();
++        }
++    }
 +    font.clone()
++}
++
++fn embedded_cjk_font() -> &'static FontArc {
++    static FONT: OnceLock<FontArc> = OnceLock::new();
++    FONT.get_or_init(|| {
++        FontArc::from(
++            FontRef::try_from_slice(include_bytes!("../assets/fonts/NotoSansCJKsc-Regular.otf"))
++                .expect("bundled CJK fallback font is valid"),
++        )
++    })
++}
++
++// ab_glyph's PxScale is ascent minus descent, not the em size. Fonts with
++// large line metrics (e.g. Noto CJK: 1448 units for a 1000-unit em) would
++// otherwise produce much smaller fallback characters at the same PxScale.
++// Preserve the primary face's em size and baseline; only the missing glyph's
++// outline/advance use the fallback. Line height and script cell sizes stay
++// with the primary face. Never resize individual glyphs to their ink bounds.
++fn glyph_scale(primary: &FontArc, selected: &FontArc, ch: char, font_px: f32) -> PxScale {
++    // Keep supported glyphs on the exact original scale, including fractional
++    // sizes: multiply/divide roundoff must not alter an existing outline.
++    if primary.glyph_id(ch).0 != 0 {
++        return PxScale::from(font_px.max(1.0));
++    }
++    let primary_em = primary.units_per_em().unwrap_or(primary.height_unscaled());
++    let selected_em = selected
++        .units_per_em()
++        .unwrap_or(selected.height_unscaled());
++    PxScale::from(
++        font_px.max(1.0) * (selected.height_unscaled() / selected_em)
++            / (primary.height_unscaled() / primary_em),
++    )
 +}
 +
 +fn glyph_advance(font: &FontArc, ch: char, font_px: f32) -> f32 {
 +    let selected = glyph_font(font, ch);
-+    let scaled = selected.as_scaled(PxScale::from(font_px.max(1.0)));
++    let scaled = selected.as_scaled(glyph_scale(font, &selected, ch, font_px));
 +    scaled.h_advance(scaled.glyph_id(ch)).max(0.0)
 +}
 +
@@ -1933,12 +1971,18 @@ index 9e7be41..b7da993 100644
 +            BROWSER_FALLBACK_FONTS.get().and_then(|fonts| fonts.iter()
 +                .find(|(_, font)| font.glyph_id(ch).0 != 0)
 +                .map(|(path, _)| path.to_string_lossy().into_owned()))
++                .or_else(|| (selected.glyph_id(ch).0 != 0)
++                    .then(|| "assets/fonts/NotoSansCJKsc-Regular.otf".to_owned()))
 +        };
 +        let hash = glyph.bitmap.iter().fold(0xcbf29ce484222325_u64,
 +            |hash, byte| (hash ^ *byte as u64).wrapping_mul(0x100000001b3));
 +        serde_json::json!({ "character": ch.to_string(), "primary_glyph": primary.glyph_id(ch).0,
 +            "resolved_glyph": selected.glyph_id(ch).0, "source": source,
 +            "width": glyph.width, "height": glyph.height,
++            "xmin": glyph.xmin, "ymin": glyph.ymin,
++            "advance": glyph_advance(primary, ch, 40.0),
++            "em_pixels": 40.0 * primary.units_per_em().unwrap_or(primary.height_unscaled()) / primary.height_unscaled(),
++            "raster_scale": glyph_scale(primary, &selected, ch, 40.0).y,
 +            "ink_pixels": glyph.bitmap.iter().filter(|&&byte| byte != 0).count(),
 +            "bitmap_hash": format!("{hash:016x}") })
 +    }).collect();
@@ -1973,11 +2017,10 @@ index 9e7be41..b7da993 100644
 +            .unwrap_or_default()
 +    }
 +}
-+
+
  // Share one embedded font allocation between game text and desktop dialogs.
  pub(crate) static DEFAULT_FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/default.ttf");
-
-@@ -221,6 +317,16 @@ impl FontCache {
+@@ -221,6 +361,16 @@
          self.requested_name = normalized.clone();
 
          let dirs = project_font_dirs(project_dir);
@@ -1994,7 +2037,7 @@ index 9e7be41..b7da993 100644
 
          // A configured face is resolved before generic fallback.  Local game
          // fonts are matched by file/family spelling, including the '@' prefix
-@@ -277,19 +383,9 @@ impl FontCache {
+@@ -277,19 +427,9 @@
      }
 
      fn load_named_from_font_dir(&mut self, font_dir: &Path, normalized_name: &str) -> bool {
@@ -2015,7 +2058,7 @@ index 9e7be41..b7da993 100644
              let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
              let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
              let file_key = normalize_font_name_for_match(file_name.trim_start_matches('@'));
-@@ -316,20 +412,7 @@ impl FontCache {
+@@ -316,20 +456,7 @@
          if self.font.is_some() {
              return true;
          }
@@ -2037,25 +2080,31 @@ index 9e7be41..b7da993 100644
          files.sort_by_key(|path| font_path_priority(path));
 
          for path in files {
-@@ -1403,6 +1486,8 @@ fn rasterize_ab_glyph_oriented(
-     font_px: f32,
-     vertical: bool,
- ) -> RasterGlyph {
-+    let selected = glyph_font(font, ch);
-+    let font = &selected;
-     if !vertical {
+@@ -1407,7 +1534,8 @@
          return rasterize_ab_glyph(font, ch, font_px);
      }
-@@ -1484,6 +1569,8 @@ fn rotate_raster_glyph_clockwise(src: RasterGlyph) -> RasterGlyph {
+
+-    let (vertical_ch, rotate) = vertical_glyph_mapping(font, ch);
++    let selected = glyph_font(font, ch);
++    let (vertical_ch, rotate) = vertical_glyph_mapping(&selected, ch);
+     let mut glyph = rasterize_ab_glyph(font, vertical_ch, font_px);
+     if rotate && glyph.width != 0 && glyph.height != 0 {
+         glyph = rotate_raster_glyph_clockwise(glyph);
+@@ -1484,7 +1612,12 @@
  }
 
  fn rasterize_ab_glyph(font: &FontArc, ch: char, font_px: f32) -> RasterGlyph {
+-    let scale = PxScale::from(font_px.max(1.0));
 +    let selected = glyph_font(font, ch);
-+    let font = &selected;
-     let scale = PxScale::from(font_px.max(1.0));
++    let scale = glyph_scale(font, &selected, ch, font_px);
++    rasterize_ab_glyph_scaled(&selected, ch, scale)
++}
++
++fn rasterize_ab_glyph_scaled(font: &FontArc, ch: char, scale: PxScale) -> RasterGlyph {
      let scaled = font.as_scaled(scale);
      let glyph_id = scaled.glyph_id(ch);
-@@ -2074,7 +2161,7 @@ pub fn text_line_metrics_ab_glyph(
+     let glyph = glyph_id.with_scale_and_position(scale, point(0.0, 0.0));
+@@ -2074,7 +2207,7 @@
              _ => {}
          }
 
@@ -2064,7 +2113,7 @@ index 9e7be41..b7da993 100644
          if x > 0.0 && x + advance > max_w as f32 {
              x = 0.0;
              baseline_y += line_height;
-@@ -2125,7 +2212,7 @@ fn render_text_ab_glyph_rgba(
+@@ -2125,7 +2258,7 @@
              _ => {}
          }
 
@@ -2073,7 +2122,7 @@ index 9e7be41..b7da993 100644
          if x > 0.0 && x + advance > max_w as f32 {
              x = 0.0;
              baseline_y += line_height;
-@@ -2345,6 +2432,8 @@ fn font_path_priority(path: &Path) -> (u8, u8, String) {
+@@ -2345,6 +2478,8 @@
 
  fn project_font_dirs(project_dir: &Path) -> Vec<PathBuf> {
      let mut dirs = vec![project_dir.join("font"), project_dir.join("fonts")];
@@ -2082,6 +2131,100 @@ index 9e7be41..b7da993 100644
      if let Ok(exe) = std::env::current_exe()
          && let Some(exe_dir) = exe.parent()
      {
+@@ -2648,3 +2783,93 @@
+         assert_eq!(rgba, [167, 190, 216, 255]);
+     }
+ }
++
++#[cfg(test)]
++mod cjk_fallback_tests {
++    use super::*;
++
++    fn primary() -> FontArc {
++        FontArc::from(FontRef::try_from_slice(DEFAULT_FONT_BYTES).unwrap())
++    }
++
++    #[test]
++    fn missing_chinese_glyphs_keep_primary_em_size_and_baseline() {
++        let primary = primary();
++        for size in [16.0, 24.0, 40.0, 64.0] {
++            let reference = rasterize_ab_glyph(&primary, '国', size);
++            for ch in "这带变谢让们够见灿烂辉欢纯简贯彻织".chars() {
++                assert_eq!(primary.glyph_id(ch).0, 0, "{ch}");
++                let selected = glyph_font(&primary, ch);
++                assert_ne!(selected.glyph_id(ch).0, 0, "{ch}");
++                assert!(
++                    (glyph_advance(&primary, ch, size) - size).abs() < 0.001,
++                    "{ch}"
++                );
++                let glyph = rasterize_ab_glyph(&primary, ch, size);
++                assert!(glyph.bitmap.iter().any(|&p| p > 0), "{ch}");
++                // CJK shapes naturally differ; compare the em and a broad
++                // ideograph ink envelope, not identical per-glyph boxes.
++                assert!(
++                    glyph.width as f32 >= size * 0.65,
++                    "{ch}: width {}",
++                    glyph.width
++                );
++                assert!(
++                    glyph.height as f32 >= size * 0.70,
++                    "{ch}: height {}",
++                    glyph.height
++                );
++                assert!(glyph.width as f32 <= size + 2.0, "{ch}");
++                assert!(glyph.height as f32 <= size + 2.0, "{ch}");
++                let center = glyph.ymin as f32 + glyph.height as f32 / 2.0;
++                let reference_center = reference.ymin as f32 + reference.height as f32 / 2.0;
++                assert!(
++                    (center - reference_center).abs() <= size * 0.12 + 1.0,
++                    "{ch}"
++                );
++                let vertical = rasterize_ab_glyph_oriented(&primary, ch, size, true);
++                assert_eq!(vertical.bitmap, glyph.bitmap, "{ch}");
++            }
++        }
++    }
++
++    #[test]
++    fn supported_primary_glyphs_are_byte_identical() {
++        for primary in [primary(), embedded_cjk_font().clone()] {
++            for size in [16.0, 19.5, 24.0, 40.0, 64.0] {
++                for ch in "国漢永金あA「，。…".chars() {
++                    assert_ne!(primary.glyph_id(ch).0, 0);
++                    let before = rasterize_ab_glyph_scaled(&primary, ch, PxScale::from(size));
++                    let after = rasterize_ab_glyph(&primary, ch, size);
++                    assert_eq!(
++                        (before.width, before.height, before.xmin, before.ymin),
++                        (after.width, after.height, after.xmin, after.ymin)
++                    );
++                    assert_eq!(before.bitmap, after.bitmap, "{ch}");
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn mixed_text_wraps_with_primary_line_metrics() {
++        let primary = primary();
++        for size in [16.0, 24.0, 40.0, 64.0] {
++            let original = text_line_metrics_ab_glyph(
++                &primary,
++                "国国国国国国",
++                size,
++                (size * 3.0) as u32,
++                1000,
++            );
++            let mixed = text_line_metrics_ab_glyph(
++                &primary,
++                "国这国带国变",
++                size,
++                (size * 3.0) as u32,
++                1000,
++            );
++            assert_eq!(original, mixed);
++        }
++    }
++}
 diff --git a/crates/siglus_scene_vm/src/wasm_entry.rs b/crates/siglus_scene_vm/src/wasm_entry.rs
 index bf33475..e8b2e21 100644
 --- a/crates/siglus_scene_vm/src/wasm_entry.rs

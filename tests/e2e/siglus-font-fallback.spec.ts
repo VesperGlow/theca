@@ -37,6 +37,9 @@ test('packaged CJK font supplies missing simplified glyphs in software playback'
     expect(glyph.resolved_glyph, glyph.character).toBeGreaterThan(0)
     expect(glyph.ink_pixels, glyph.character).toBeGreaterThan(0)
     expect(glyph.source, glyph.character).toMatch(/dat\/font03\.otf$/)
+    expect(glyph.advance, glyph.character).toBeCloseTo(glyph.em_pixels, 3)
+    expect(glyph.width, glyph.character).toBeGreaterThanOrEqual(glyph.em_pixels * 0.65)
+    expect(glyph.height, glyph.character).toBeGreaterThanOrEqual(glyph.em_pixels * 0.70)
   }
   expect(new Set(fallback.map((glyph: any) => glyph.bitmap_hash)).size).toBe(fallback.length)
   for (const character of ['金', 'あ', 'A', '「']) {
