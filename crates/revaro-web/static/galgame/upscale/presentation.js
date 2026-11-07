@@ -29,7 +29,8 @@ export function createPresentation(source, identity) {
     frames = 0,
     slowFrames = 0,
     performanceFallback = false,
-    repaint = 0;
+    repaint = 0,
+    frameDirty = false;
   let captured = false;
   let current = { effective: "original", reason: "" };
   function initialize() {
@@ -79,7 +80,7 @@ export function createPresentation(source, identity) {
     if (output.height !== h) output.height = h;
     return resized;
   }
-  function paint(update = false) {
+  function paint() {
     repaint = 0;
     if (!frameSource || !rect || disposed || document.hidden) return;
     if (
@@ -89,8 +90,12 @@ export function createPresentation(source, identity) {
       !output.isConnected
     )
       source.insertAdjacentElement("afterend", output);
-    const resized = layout(),
-      wasVisible = !output.hidden && !resized;
+    layout();
+    // A game can submit several complete GL frames before the browser gets a
+    // chance to paint.  Only upload the newest one to the enhancement context;
+    // replaying every intermediate frame makes scene changes compete with the
+    // engine for the GPU.
+    let update = frameDirty;
     if (!captured && !update && frameSource.getContext("2d")) update = true;
     if (settings.mode === "original" || !renderer || contextLost) {
       renderer?.releaseModel();
@@ -127,15 +132,24 @@ export function createPresentation(source, identity) {
         if (current.reason === "GPU 耗时过高") performanceFallback = true;
         if (performanceFallback && settings.mode === "cunny")
           current.reason = "帧率不足，已回退 Lanczos";
-        if (!current.skipped) captured = true;
-        // A resize clears output; keep the original visible until GPU work
-        // completes. Otherwise the last enhanced frame is safe to retain.
-        output.hidden = !!current.skipped && !wasVisible;
-        if (output.hidden) current.effective = "original";
+        if (!current.skipped) {
+          captured = true;
+          frameDirty = false;
+          output.hidden = false;
+        }
+        // Never leave an old scene over the live engine while enhancement is
+        // waiting for the GPU.  The native canvas remains interactive and is
+        // already scaled by CSS, so this is also the fast path on slow GPUs.
+        output.hidden = !!current.skipped;
+        if (output.hidden) {
+          current.effective = "original";
+          source.classList.remove("luneri-presented");
+        }
         if (current.skipped) {
-          const readable = !!frameSource.getContext("2d");
-          if (update && readable) captured = false;
-          if (!update || readable) schedule();
+          if (update && frameSource.getContext("2d")) captured = false;
+          // Keep retrying with the newest frame.  The renderer's fence check is
+          // non-blocking, so this does not stall the main thread.
+          schedule();
         }
       } catch (error) {
         failure = String(error.message || error);
@@ -150,9 +164,17 @@ export function createPresentation(source, identity) {
             settings.quality,
             update,
           );
-          if (!current.skipped) captured = true;
-          output.hidden = !!current.skipped && !wasVisible;
-          if (output.hidden) current.effective = "original";
+          if (!current.skipped) {
+            captured = true;
+            frameDirty = false;
+            output.hidden = false;
+          }
+          output.hidden = !!current.skipped;
+          if (output.hidden) {
+            current.effective = "original";
+            source.classList.remove("luneri-presented");
+            schedule();
+          }
         } catch (_) {
           current = { effective: "original", reason: "增强不可用，使用原画" };
           output.hidden = true;
@@ -165,7 +187,7 @@ export function createPresentation(source, identity) {
   }
   function schedule() {
     if (!repaint && !disposed && hasFrame)
-      repaint = requestAnimationFrame(() => paint(false));
+      repaint = requestAnimationFrame(paint);
   }
   function present(
     frame = source,
@@ -175,8 +197,9 @@ export function createPresentation(source, identity) {
     frameSource = frame;
     rect = area;
     hasFrame = true;
+    frameDirty = true;
     frames++;
-    paint(true);
+    schedule();
   }
   const observer = new ResizeObserver(schedule);
   observer.observe(source);
