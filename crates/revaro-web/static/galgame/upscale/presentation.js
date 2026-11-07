@@ -22,6 +22,8 @@ export function createPresentation(source, identity) {
     failure = "",
     rect,
     frameSource,
+    capture,
+    captureContext,
     disposed = false,
     contextLost = false,
     hasFrame = false;
@@ -79,6 +81,22 @@ export function createPresentation(source, identity) {
     if (output.width !== w) output.width = w;
     if (output.height !== h) output.height = h;
     return resized;
+  }
+  function captureFrame(frame) {
+    // The engine's WebGL canvas normally has preserveDrawingBuffer disabled,
+    // so its backbuffer may be discarded before the next animation frame. A
+    // synchronous copy here is cheap compared with the enhancement passes and
+    // keeps the deferred renderer from ever sampling a cleared frame.
+    if (frame.getContext("2d")) return frame;
+    if (!capture) {
+      capture = document.createElement("canvas");
+      captureContext = capture.getContext("2d", { alpha: false });
+    }
+    if (!captureContext) return frame;
+    if (capture.width !== frame.width) capture.width = frame.width;
+    if (capture.height !== frame.height) capture.height = frame.height;
+    captureContext.drawImage(frame, 0, 0);
+    return capture;
   }
   function paint() {
     repaint = 0;
@@ -194,7 +212,10 @@ export function createPresentation(source, identity) {
     area = { x: 0, y: 0, width: frame.width, height: frame.height },
   ) {
     if (disposed || document.hidden || !area.width || !area.height) return;
-    frameSource = frame;
+    frameSource =
+      settings.mode !== "original" && renderer && !contextLost
+        ? captureFrame(frame)
+        : frame;
     rect = area;
     hasFrame = true;
     frameDirty = true;
