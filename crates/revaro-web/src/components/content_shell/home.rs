@@ -2,6 +2,35 @@
 
 use super::*;
 
+#[derive(Clone)]
+enum RecentEntry {
+    Library(LibraryItem),
+    Game(revaro_core::luneri::Game),
+}
+
+impl PartialEq for RecentEntry {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Library(left), Self::Library(right)) => {
+                left.file.id == right.file.id && left.last_opened == right.last_opened
+            }
+            (Self::Game(left), Self::Game(right)) => {
+                left.id == right.id && left.last_opened == right.last_opened
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for RecentEntry {}
+
+fn recent_entry_time(entry: &RecentEntry) -> Option<revaro_core::Timestamp> {
+    match entry {
+        RecentEntry::Library(item) => item.last_opened,
+        RecentEntry::Game(game) => game.last_opened,
+    }
+}
+
 #[component]
 pub(crate) fn HomeDashboard(
     items: RwSignal<Vec<LibraryItem>>,
@@ -15,6 +44,7 @@ pub(crate) fn HomeDashboard(
     let more_loading = RwSignal::new(false);
     let error = RwSignal::new(String::new());
     let retry = RwSignal::new(0_u64);
+    let recent_games = RwSignal::new(Vec::<revaro_core::luneri::Game>::new());
     let generation = RwSignal::new(0_u64);
     let shell = expect_context::<ShellContext>();
     let selection = shell.selection;
@@ -46,14 +76,16 @@ pub(crate) fn HomeDashboard(
         };
         leptos::task::spawn_local_scoped_with_cancellation(async move {
             let result = api::fetch_library(&query).await;
+            let games_result = api::luneri::fetch_recent_games().await;
             if generation.try_get_untracked() != Some(revision) {
                 return;
             }
             loading.set(false);
             more_loading.set(false);
-            match result {
-                Ok(listing) => {
+            match (result, games_result) {
+                (Ok(listing), Ok(games_list)) => {
                     total.set(listing.total);
+                    recent_games.set(games_list);
                     if more {
                         items.update(|list| list.extend(listing.items));
                     } else {
@@ -67,10 +99,30 @@ pub(crate) fn HomeDashboard(
                             .collect(),
                     );
                 }
-                Err(e) if e.is_unauthorized() => on_unauthorized.run(()),
-                Err(e) => error.set(e.message),
+                (Err(e), _) | (_, Err(e)) if e.is_unauthorized() => on_unauthorized.run(()),
+                (Err(e), _) | (_, Err(e)) => error.set(e.message),
             }
         });
+    });
+    let recent_entries = Memo::new(move |_| {
+        let mut entries = items
+            .get()
+            .into_iter()
+            .map(RecentEntry::Library)
+            .chain(recent_games.get().into_iter().map(RecentEntry::Game))
+            .collect::<Vec<_>>();
+        entries.sort_by(|left, right| {
+            recent_entry_time(right)
+                .cmp(&recent_entry_time(left))
+                .then_with(|| match (left, right) {
+                    (RecentEntry::Library(left), RecentEntry::Library(right)) => {
+                        left.file.id.cmp(&right.file.id)
+                    }
+                    (RecentEntry::Game(left), RecentEntry::Game(right)) => left.id.cmp(&right.id),
+                    _ => std::cmp::Ordering::Equal,
+                })
+        });
+        entries
     });
     crate::components::view_memory::install_scroll_restore(
         shell.scroll_restore,
@@ -93,34 +145,56 @@ pub(crate) fn HomeDashboard(
                         <div class="spinner"></div><span>"正在加载…"</span>
                     </div>
                 </Show>
-                <Show when=move || !loading.get() && error.get().is_empty() && items.get().is_empty() fallback=|| ()>
+                <Show when=move || !loading.get() && error.get().is_empty() && recent_entries.get().is_empty() fallback=|| ()>
                     <div class="home-empty">
                         <strong>"还没有最近使用的内容"</strong>
-                        <p>"打开过的书籍、音乐、图片和视频会显示在这里"</p>
+                        <p>"打开过的书籍、音乐、图片、视频和 Galgame 会显示在这里"</p>
                         <button class="secondary" on:click=move |_| on_navigate.run(LibraryPage::Files)>"前往文件"</button>
                     </div>
                 </Show>
-                <For each=move || items.get()
-                    key=|item| (item.file.id.clone(), item.file.name.clone(), item.file.etag.clone(), item.favorite, item.duration_ms, item.reading_progress.map(f64::to_bits))
-                    children=move |item| {
-                        let file = item.file.clone();
-                        let open_file = file.clone();
-                        let selected_id = file.id.clone();
-                        let background_id = file.id.clone();
-                        let detail = item.last_opened.map(|stamp| format_date(&stamp.to_rfc3339())).unwrap_or_default();
-                        view! {
-                            <article class="home-card"
-                                data-selection-ids=serde_json::to_string(&vec![file.id.clone()]).unwrap_or_default()
-                                on:click=move |event| selection.toggle_from_card_background(event, &background_id)
-                                class:selected=move || selection.ids.with(|ids| ids.contains(&selected_id))>
-                                <SelectionCheckbox id=file.id.clone() name=file.name.clone() selection=selection />
-                                <button class="home-item" aria-label=format!("打开 {}", file.name)
-                                    on:click=move |_| on_open.run(open_file.clone())>
-                                    <FileCard name=file.name.clone() detail=Signal::derive(move || detail.clone()) is_video=classify::is_video(&file)>
-                                        <LibraryCover item=item />
-                                    </FileCard>
-                                </button>
-                            </article>
+                <For each=move || recent_entries.get()
+                    key=|entry| match entry { RecentEntry::Library(item) => format!("file:{}", item.file.id), RecentEntry::Game(game) => format!("game:{}", game.id) }
+                    children=move |entry| {
+                        match entry {
+                            RecentEntry::Library(item) => {
+                                let file = item.file.clone();
+                                let open_file = file.clone();
+                                let selected_id = file.id.clone();
+                                let background_id = file.id.clone();
+                                let detail = item.last_opened.map(|stamp| format_date(&stamp.to_rfc3339())).unwrap_or_default();
+                                view! {
+                                    <article class="home-card"
+                                        data-selection-ids=serde_json::to_string(&vec![file.id.clone()]).unwrap_or_default()
+                                        on:click=move |event| selection.toggle_from_card_background(event, &background_id)
+                                        class:selected=move || selection.ids.with(|ids| ids.contains(&selected_id))>
+                                        <SelectionCheckbox id=file.id.clone() name=file.name.clone() selection=selection />
+                                        <button class="home-item" aria-label=format!("打开 {}", file.name)
+                                            on:click=move |_| on_open.run(open_file.clone())>
+                                            <FileCard name=file.name.clone() detail=Signal::derive(move || detail.clone()) is_video=classify::is_video(&file)>
+                                                <LibraryCover item=item.clone() />
+                                            </FileCard>
+                                        </button>
+                                    </article>
+                                }.into_any()
+                            }
+                            RecentEntry::Game(game) => {
+                                let name = game.name.clone();
+                                let aria_name = name.clone();
+                                let cover_name = name.clone();
+                                let cover_id = game.id.clone();
+                                let cover_version = game.updated_at.clone();
+                                let detail = game.last_opened.map(|stamp| format_date(&stamp.to_rfc3339())).unwrap_or_default();
+                                view! {
+                                    <article class="home-card game-card">
+                                        <a class="home-item" href=format!("/p/{}", game.short_id) target="_blank" rel="noopener noreferrer" aria-label=format!("启动 {}", aria_name)>
+                                            <FileCard name=name.clone() detail=Signal::derive(move || detail.clone())>
+                                                {if game.has_cover {view! {<img class="game-cover" src=format!("/api/library/games/{cover_id}/cover?v={}",js_sys::encode_uri_component(&cover_version)) alt=format!("{} 封面",cover_name) loading="lazy" />}.into_any()}else{view!{<div class="game-cover-placeholder">{icons::play()}<span>{cover_name}</span></div>}.into_any()}}
+                                                <span class="game-start">{icons::play()}"开始游戏"</span>
+                                            </FileCard>
+                                        </a>
+                                    </article>
+                                }.into_any()
+                            }
                         }
                     } />
             </div>

@@ -1,6 +1,8 @@
 //! Personal game metadata; game data continues to belong to the file workspace.
 use serde::{Deserialize, Serialize};
 
+use crate::Timestamp;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Game {
     pub id: String,
@@ -16,6 +18,9 @@ pub struct Game {
     pub key_config: Option<String>,
     pub has_cover: bool,
     pub updated_at: String,
+    /// Last explicit launch from the private game player.
+    #[serde(default)]
+    pub last_opened: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

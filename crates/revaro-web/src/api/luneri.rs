@@ -11,6 +11,10 @@ pub async fn fetch_game_entries(
 pub async fn fetch_games() -> Result<Vec<revaro_core::luneri::Game>, RequestError> {
     get_json("/api/library/games").await
 }
+
+pub async fn fetch_recent_games() -> Result<Vec<revaro_core::luneri::Game>, RequestError> {
+    get_json("/api/library/games?recent=true").await
+}
 pub async fn inspect_game_source(
     id: &str,
 ) -> Result<revaro_core::luneri::GameSource, RequestError> {

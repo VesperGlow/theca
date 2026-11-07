@@ -4,6 +4,8 @@ use crate::components::{
     file_card::FileCard,
     icons,
     menu::{ActionMenu, MenuIcon},
+    selection::SelectionCheckbox,
+    workspace::ShellContext,
 };
 
 use crate::{api, browser};
@@ -16,14 +18,17 @@ use wasm_bindgen::JsCast;
 
 #[component]
 pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> impl IntoView {
+    let shell = expect_context::<ShellContext>();
+    let selection = shell.selection;
     let games = RwSignal::new(Vec::<Game>::new());
     let loading = RwSignal::new(true);
     let error = RwSignal::new(String::new());
     let revision = RwSignal::new(0_u64);
     let editor = RwSignal::new(None::<Option<Game>>);
-    let deleting = RwSignal::new(None::<Game>);
+    let deleting = RwSignal::new(None::<Vec<Game>>);
     let resetting = RwSignal::new(None::<Game>);
     let busy = RwSignal::new(false);
+    let picture_settings = RwSignal::new(None::<Game>);
     let feedback = Callback::new(move |e: api::RequestError| {
         if e.is_unauthorized() {
             on_unauthorized.run(());
@@ -61,13 +66,17 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
         editor.set(None);
         revision.update(|r| *r += 1);
     });
+    let open_picture_settings = Callback::new(move |game: Game| {
+        picture_settings.set(Some(game));
+    });
+    let close_picture_settings = Callback::new(move |()| picture_settings.set(None));
     let close_delete = Callback::new(move |()| {
         if !busy.get_untracked() {
             deleting.set(None);
         }
     });
     let remove = Callback::new(move |()| {
-        let Some(game) = deleting.get_untracked() else {
+        let Some(games) = deleting.get_untracked() else {
             return;
         };
         if busy.get_untracked() {
@@ -75,12 +84,17 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
         }
         busy.set(true);
         leptos::task::spawn_local_scoped_with_cancellation(async move {
-            match api::luneri::remove_game(&game.id).await {
-                Ok(()) => {
-                    deleting.set(None);
-                    revision.update(|r| *r += 1);
+            let mut failed = false;
+            for game in games {
+                if let Err(e) = api::luneri::remove_game(&game.id).await {
+                    feedback.run(e);
+                    failed = true;
+                    break;
                 }
-                Err(e) => feedback.run(e),
+            }
+            if !failed {
+                deleting.set(None);
+                revision.update(|r| *r += 1);
             }
             busy.set(false);
         });
@@ -118,29 +132,160 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
             <header class="game-library-heading"><div><span class="game-eyebrow">"你的故事，随时继续"</span><h1>"Galgame"</h1><p>"收藏喜欢的世界，点击封面即刻开始。"</p></div><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>{icons::plus()}"添加游戏"</button></header>
             <div class="library-toolbar"><div class="library-tabs"><span class="game-total">"全部游戏"<small>{move ||games.get().len()}</small></span></div><span class="game-library-hint">"ZIP · 游戏目录"</span></div>
             <Show when=move ||!error.get().is_empty()><div class="library-error" role="alert">{move ||error.get()}<button type="button" on:click=move |_|revision.update(|r|*r+=1)>"重试"</button></div></Show>
+            <Show when=move ||selection.enabled.get() && !selection.ids.get().is_empty() fallback=|| ()>
+                <GameSelectionToolbar games=games selection=selection editor=editor resetting=resetting deleting=deleting picture_settings=open_picture_settings.clone() />
+            </Show>
             <Show when=move ||loading.get() fallback=move ||view! {
                 <Show when=move ||visible.get().is_empty()><div class="library-empty"><span>{icons::play()}</span><h2>{move ||if query.get().trim().is_empty(){"下一段故事，从这里开始"}else{"没有找到相关游戏"}}</h2><p>{move ||if query.get().trim().is_empty(){"关联文件中的游戏 ZIP 或目录，建立你的游戏收藏。"}else{"试试游戏名称、源文件名或引擎名称。"}}</p><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>"添加游戏"</button></div></Show>
-                <div class="library-grid book-grid game-grid">
+                <div class="library-grid game-grid" class:selection-mode=move || selection.enabled.get()>
                     <For each=move ||visible.get() key=|g|(g.id.clone(),g.updated_at.clone()) children=move |game| {
-                        let edit=game.clone();let delete=game.clone();let reset=game.clone();let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
+                        let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
                         let engine=revaro_core::luneri::engines::find(&game.engine).map_or(game.engine.as_str(),|adapter|adapter.label).to_owned();
                         let detail=format!("{} · {}",engine,if !game.available{"源文件不可用"}else if game.directory{"游戏目录"}else{"ZIP"});
-                        view! {<article class="library-card game-card">
-                            <a class="library-card-open" href=format!("/p/{}",game.short_id) target="_blank" rel="noopener noreferrer" aria-label=launch_label>
+                        let game_id = game.id.clone();
+                        let selected_id = game_id.clone();
+                        let anchor_game_id = game_id.clone();
+                        let card_selected_id = selected_id.clone();
+                        view! {<article class="library-card game-card" data-selection-ids=serde_json::to_string(&vec![game_id.clone()]).unwrap_or_default()
+                            on:click=move |event|selection.toggle_from_card_background(event,&card_selected_id)
+                            class:selected=move ||selection.ids.with(|ids|ids.contains(&selected_id))>
+                            <SelectionCheckbox id=game_id.clone() name=game.name.clone() selection=selection />
+                            <a class="library-card-open" href=format!("/p/{}",game.short_id) target="_blank" rel="noopener noreferrer" aria-label=launch_label
+                                on:click=move |event| {
+                                    if selection.enabled.get_untracked() {
+                                        event.prevent_default();
+                                        event.stop_propagation();
+                                        selection.toggle(&anchor_game_id);
+                                    }
+                                }>
                                 <FileCard name=card_name detail=Signal::derive(move ||detail.clone())>
                                     {if game.has_cover {view! {<img class="game-cover" src=format!("/api/library/games/{cover_id}/cover?v={}",js_sys::encode_uri_component(&cover_version)) alt=format!("{} 封面",name) loading="lazy" />}.into_any()}else{view!{<div class="game-cover-placeholder">{icons::play()}<span>{name}</span><small>{engine}</small></div>}.into_any()}}
                                     <span class="game-start">{icons::play()}"开始游戏"</span>
                                 </FileCard>
                             </a>
-                            <div class="game-card-menu"><ActionMenu label="管理游戏".to_owned() icon=MenuIcon::MoreVertical><button type="button" data-close-menu="true" on:click=move |_|editor.set(Some(Some(edit.clone())))>"编辑游戏"</button><button type="button" class="danger" data-close-menu="true" on:click=move |_|{error.set(String::new());resetting.set(Some(reset.clone()));}>"重置游戏进度"</button><button type="button" class="danger" data-close-menu="true" on:click=move |_|{error.set(String::new());deleting.set(Some(delete.clone()));}>"移除游戏"</button></ActionMenu></div>
-                        </article>}
+                            </article>}
+                            .into_any()
                     } />
                 </div>
             }><div class="library-loading"><div class="spinner"></div><p>"正在打开游戏库…"</p></div></Show>
         </main>
         <Show when=move ||editor.get().is_some()>{move ||editor.get().map(|game|view!{<GameEditor game=game on_close=Callback::new(move |()|editor.set(None)) on_saved=saved on_unauthorized=on_unauthorized />})}</Show>
-        <Show when=move ||deleting.get().is_some()><DialogBackdrop on_close=close_delete><section class="modal game-remove-dialog" role="dialog" aria-modal="true" aria-label="移除游戏"><header><h2>"移除游戏"</h2><button type="button" disabled=move ||busy.get() aria-label="关闭" on:click=move |_|close_delete.run(())>{icons::x()}</button></header><p>{move ||deleting.get().map(|g|format!("将「{}」从游戏库移除？原始 ZIP、目录和浏览器存档都会保留。",g.name))}</p><Show when=move ||!error.get().is_empty()><p class="form-error" role="alert">{move ||error.get()}</p></Show><footer><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|close_delete.run(())>"取消"</button><button type="button" class="danger" disabled=move ||busy.get() on:click=move |_|remove.run(())>{move ||if busy.get(){"正在移除…"}else{"移除条目"}}</button></footer></section></DialogBackdrop></Show>
+        <Show when=move ||picture_settings.get().is_some()>{move ||picture_settings.get().map(|game|view!{<GamePictureSettings game=game on_close=close_picture_settings.clone() />})}</Show>
+        <Show when=move ||deleting.get().is_some()><DialogBackdrop on_close=close_delete><section class="modal game-remove-dialog" role="dialog" aria-modal="true" aria-label="移除游戏"><header><h2>"移除游戏"</h2><button type="button" disabled=move ||busy.get() aria-label="关闭" on:click=move |_|close_delete.run(())>{icons::x()}</button></header><p>{move ||deleting.get().map(|games|if games.len()==1{format!("将「{}」从游戏库移除？原始 ZIP、目录和浏览器存档都会保留。",games[0].name)}else{format!("将 {} 个游戏从游戏库移除？原始 ZIP、目录和浏览器存档都会保留。",games.len())})}</p><Show when=move ||!error.get().is_empty()><p class="form-error" role="alert">{move ||error.get()}</p></Show><footer><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|close_delete.run(())>"取消"</button><button type="button" class="danger" disabled=move ||busy.get() on:click=move |_|remove.run(())>{move ||if busy.get(){"正在移除…"}else{"移除条目"}}</button></footer></section></DialogBackdrop></Show>
         <Show when=move ||resetting.get().is_some()><DialogBackdrop on_close=close_reset><section class="modal game-remove-dialog" role="dialog" aria-modal="true" aria-label="重置游戏进度"><header><h2>"重置游戏进度"</h2><button type="button" disabled=move ||busy.get() aria-label="关闭" on:click=move |_|close_reset.run(())>{icons::x()}</button></header><p>{move ||resetting.get().map(|g|format!("确定重置「{}」的游戏进度？",g.name))}</p><p>"此操作将永久删除此游戏的全部手动存档、自动存档、快速存档和游戏进度，包括云端及此浏览器中的存档，且无法恢复。正在运行的游戏将重新启动。"</p><Show when=move ||!error.get().is_empty()><p class="form-error" role="alert">{move ||error.get()}</p></Show><footer><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|close_reset.run(())>"取消"</button><button type="button" class="danger" disabled=move ||busy.get() on:click=move |_|reset_progress.run(())>{move ||if busy.get(){"正在重置…"}else{"确认重置"}}</button></footer></section></DialogBackdrop></Show>
+    }
+}
+
+#[component]
+fn GameSelectionToolbar(
+    games: RwSignal<Vec<Game>>,
+    selection: crate::components::selection::SelectionMode,
+    editor: RwSignal<Option<Option<Game>>>,
+    resetting: RwSignal<Option<Game>>,
+    deleting: RwSignal<Option<Vec<Game>>>,
+    picture_settings: Callback<Game>,
+) -> impl IntoView {
+    let selected = move || {
+        let ids = selection.ids.get();
+        games
+            .get()
+            .into_iter()
+            .filter(|game| ids.contains(&game.id))
+            .collect::<Vec<_>>()
+    };
+    let single = move || {
+        let mut values = selected().into_iter();
+        let game = values.next();
+        game.filter(|_| values.next().is_none())
+    };
+    view! {
+        <div class="selection-toolbar game-selection-toolbar" role="toolbar" aria-label="所选游戏操作">
+            <button class="selection-close" type="button" aria-label="取消" on:click=move |_|selection.exit()>"取消"</button>
+            <span class="selection-summary"><b>{move || format!("已选择 {} 项", selected().len())}</b></span>
+            <div class="selection-action-groups"><div class="selection-actions">
+                <button type="button" on:click=move |_| {
+                    let ids = games.get_untracked().into_iter().map(|game| game.id).collect::<Vec<_>>();
+                    if ids.iter().all(|id| selection.ids.get_untracked().contains(id)) { selection.clear(); } else { selection.ids.update(|selected| selected.extend(ids)); }
+                }>{"全选"}</button>
+                <Show when=move ||single().is_some() fallback=|| ()>
+                    {move || single().map(|game| view! {
+                        <button type="button" on:click={let game=game.clone(); move |_| { selection.exit(); editor.set(Some(Some(game.clone()))); }}>{"编辑游戏"}</button>
+                        <button type="button" on:click={let game=game.clone(); move |_| { selection.exit(); picture_settings.run(game.clone()); }}>{"画质设置"}</button>
+                    })}
+                </Show>
+                <ActionMenu label="游戏更多操作".to_owned() icon=MenuIcon::More text=Signal::derive(|| "更多".to_owned())>
+                    <Show when=move ||single().is_some() fallback=|| ()>
+                        {move || single().map(|game| view! {
+                            <button type="button" class="danger" data-close-menu="true" on:click=move |_| { selection.exit(); resetting.set(Some(game.clone())); }>{"重置游戏进度"}</button>
+                        })}
+                    </Show>
+                    <button type="button" class="danger" data-close-menu="true" on:click=move |_| {
+                        let games = selected();
+                        if !games.is_empty() { selection.exit(); deleting.set(Some(games)); }
+                    }>{"移除游戏"}</button>
+                </ActionMenu>
+            </div></div>
+        </div>
+    }
+}
+
+#[component]
+fn GamePictureSettings(game: Game, on_close: Callback<()>) -> impl IntoView {
+    let key = format!("revaro:luneri:picture:v1:{}", game.id);
+    let mut mode_value = "original".to_owned();
+    let mut quality_value = "balanced".to_owned();
+    if let Some(storage) =
+        web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        && let Ok(Some(raw)) = storage.get_item(&key)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        mode_value = value
+            .get("mode")
+            .and_then(|value| value.as_str())
+            .unwrap_or("original")
+            .to_owned();
+        quality_value = value
+            .get("quality")
+            .and_then(|value| value.as_str())
+            .unwrap_or("balanced")
+            .to_owned();
+    }
+    if !matches!(mode_value.as_str(), "original" | "cunny" | "lanczos") {
+        mode_value = "original".to_owned();
+    }
+    if !matches!(quality_value.as_str(), "balanced" | "high") {
+        quality_value = "balanced".to_owned();
+    }
+    let mode = RwSignal::new(mode_value);
+    let quality = RwSignal::new(quality_value);
+    let save = move || {
+        let value =
+            serde_json::json!({"mode": mode.get_untracked(), "quality": quality.get_untracked()});
+        if let Some(storage) =
+            web_sys::window().and_then(|window| window.local_storage().ok().flatten())
+        {
+            let _ = storage.set_item(&key, &value.to_string());
+        }
+        on_close.run(());
+    };
+    view! {
+        <DialogBackdrop on_close=on_close>
+            <section class="modal game-picture-settings" role="dialog" aria-modal="true" aria-label="画质设置">
+                <header><h2>"画质设置"</h2><button type="button" aria-label="关闭" on:click=move |_|on_close.run(())>{icons::x()}</button></header>
+                <p>{game.name}</p>
+                <label>"缩放算法"
+                    <select aria-label="缩放算法" prop:value=move ||mode.get() on:change=move |event|mode.set(event_target_value(&event))>
+                        <option value="original">"原画"</option><option value="cunny">"CuNNy2"</option><option value="lanczos">"Lanczos"</option>
+                    </select>
+                </label>
+                <label>"CuNNy2 质量"
+                    <select aria-label="CuNNy2 质量" disabled=move ||mode.get() != "cunny" prop:value=move ||quality.get() on:change=move |event|quality.set(event_target_value(&event))>
+                        <option value="balanced">"均衡 · fast-NVL"</option><option value="high">"高画质 · 4x16-NVL"</option>
+                    </select>
+                </label>
+                <footer><button type="button" class="secondary" on:click=move |_|on_close.run(())>"取消"</button><button type="button" class="primary" on:click=move |_|save()>"保存"</button></footer>
+            </section>
+        </DialogBackdrop>
     }
 }
 

@@ -16,15 +16,8 @@ export function createPresentation(source, identity) {
   output.id = "luneri-output";
   output.setAttribute("aria-hidden", "true");
   source.insertAdjacentElement("afterend", output);
-  const controls = document.createElement("details");
-  controls.id = "luneri-picture";
-  controls.innerHTML = `<summary>画质</summary><div>
-        <label>缩放算法 <select aria-label="缩放算法"><option value="original">原画</option><option value="cunny">CuNNy2</option><option value="lanczos">Lanczos</option></select></label>
-        <label>CuNNy2 质量 <select aria-label="CuNNy2 质量"><option value="balanced">均衡 · fast-NVL</option><option value="high">高画质 · 4x16-NVL</option></select></label>
-        <small role="status"></small><a href="/galgame/upscale/cunny/SOURCE.md" target="_blank" rel="noopener">CuNNy 源码与许可</a></div>`;
-  document.body.append(controls);
-  const [modeSelect, qualitySelect] = controls.querySelectorAll("select"),
-    status = controls.querySelector("small");
+  const status = document.createElement("span");
+  status.hidden = true;
   let renderer,
     failure = "",
     rect,
@@ -49,11 +42,6 @@ export function createPresentation(source, identity) {
   }
   initialize();
   if (settings.mode === "original") output.remove();
-  function syncControls() {
-    modeSelect.value = settings.mode;
-    qualitySelect.value = settings.quality;
-    qualitySelect.disabled = settings.mode !== "cunny";
-  }
   async function loadModel() {
     const token = ++generation;
     if (!renderer || contextLost || settings.mode !== "cunny") return;
@@ -67,37 +55,6 @@ export function createPresentation(source, identity) {
       }
     }
   }
-  function change() {
-    settings = { mode: modeSelect.value, quality: qualitySelect.value };
-    if (renderer && !contextLost) {
-      failure = "";
-      renderer.slow = 0;
-    }
-    performanceFallback = false;
-    slowFrames = 0;
-    if (settings.mode === "original") captured = false;
-    try {
-      localStorage.setItem(key, JSON.stringify(settings));
-    } catch (_) {
-      /* session only */
-    }
-    syncControls();
-    loadModel();
-    schedule();
-    source.focus({ preventScroll: true });
-  }
-  modeSelect.addEventListener("change", change);
-  qualitySelect.addEventListener("change", change);
-  for (const type of [
-    "keydown",
-    "keyup",
-    "pointerdown",
-    "mousedown",
-    "mouseup",
-    "click",
-    "wheel",
-  ])
-    controls.addEventListener(type, (event) => event.stopPropagation());
   function layout() {
     const box = source.getBoundingClientRect(),
       scale = Math.min(box.width / rect.width, box.height / rect.height);
@@ -252,7 +209,6 @@ export function createPresentation(source, identity) {
     observer.disconnect();
     renderer?.dispose();
   });
-  syncControls();
   loadModel();
   return Object.freeze({
     present,

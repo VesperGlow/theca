@@ -45,7 +45,7 @@
         window.REVARO_GAME = Object.freeze(game);
         document.title = `${game.name} · Revaro`;
         const { createPresentation } = await import('/galgame/upscale/presentation.js');
-        window.LuneriPicture = createPresentation(canvas, game.save_space);
+        window.LuneriPicture = createPresentation(canvas, game.game_id || game.save_space);
         await script('/galgame/cloud-saves.js');
         for (const asset of ['jszip.min.js', 'vlfs.js', 'early.js', 'uniforms.js', 'player.js', 'input.js', 'index.js']) {
             await script(`/galgame/kirikiri2/${asset}`);

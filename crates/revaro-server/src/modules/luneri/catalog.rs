@@ -3,7 +3,7 @@ use crate::{auth::AuthUser, auth_routes::JsonBody, state::AppState};
 use axum::{
     Json, Router,
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     response::Response,
     routing::get,
 };
@@ -47,12 +47,29 @@ fn scan(r: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
         directory: r.get(9)?,
         available: r.get(10)?,
         short_id: r.get(11)?,
+        last_opened: r
+            .get::<_, Option<String>>(12)?
+            .and_then(|value| revaro_core::Timestamp::parse(&value).ok()),
     })
 }
-const SELECT: &str = "SELECT g.id,g.file_id,g.name,g.engine,g.entry,g.key_config,g.cover IS NOT NULL,g.updated_at,f.name,f.kind='directory',f.deleted_at IS NULL AND f.status='ready',g.short_id FROM games g JOIN files f ON f.id=g.file_id";
-async fn list(State(s): State<Arc<AppState>>, _u: AuthUser) -> Result<Json<Vec<Game>>, ApiError> {
-    s.db.call_api(|c| {
-        c.prepare(&format!("{SELECT} ORDER BY g.name COLLATE NOCASE,g.id"))
+const SELECT: &str = "SELECT g.id,g.file_id,g.name,g.engine,g.entry,g.key_config,g.cover IS NOT NULL,g.updated_at,f.name,f.kind='directory',f.deleted_at IS NULL AND f.status='ready',g.short_id,(SELECT last_opened FROM library_state WHERE file_id=g.file_id) FROM games g JOIN files f ON f.id=g.file_id";
+#[derive(Default, serde::Deserialize)]
+struct ListOptions {
+    #[serde(default)]
+    recent: bool,
+}
+async fn list(
+    State(s): State<Arc<AppState>>,
+    Query(options): Query<ListOptions>,
+    _u: AuthUser,
+) -> Result<Json<Vec<Game>>, ApiError> {
+    s.db.call_api(move |c| {
+        let order = if options.recent {
+            " WHERE f.deleted_at IS NULL AND f.status='ready' AND (SELECT last_opened FROM library_state WHERE file_id=g.file_id) IS NOT NULL ORDER BY (SELECT revaro_timestamp(last_opened) FROM library_state WHERE file_id=g.file_id) DESC,g.id"
+        } else {
+            " ORDER BY g.name COLLATE NOCASE,g.id"
+        };
+        c.prepare(&format!("{SELECT}{order}"))
             .map_err(db)?
             .query_map([], scan)
             .map_err(db)?

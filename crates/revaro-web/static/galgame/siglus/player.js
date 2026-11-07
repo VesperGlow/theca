@@ -494,7 +494,7 @@ async function start() {
         const response = await fetch(`${gameBase}/index`);
         if (!response.ok) throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
         meta = await response.json();
-        window.LuneriPicture = createPresentation(canvas, meta.save_space);
+        window.LuneriPicture = createPresentation(canvas, meta.game_id || meta.save_space);
         globalThis.__revaroNativeOutput = true;
         globalThis.__revaroPresent = () => {
             if (siglusProbe.renderer.backend !== 'software') window.LuneriPicture.present();

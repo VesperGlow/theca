@@ -274,6 +274,18 @@ async fn library_metadata(
     user: &crate::auth::AuthUser,
 ) -> Result<serde_json::Value, ApiError> {
     let (g, f) = crate::modules::luneri::catalog::lookup_short(s, id.clone()).await?;
+    let file_id = f.id.clone();
+    s.db.call_api(move |c| {
+        c.execute(
+            "INSERT INTO library_state(file_id,last_opened,last_opened_sort) VALUES(?1,?2,revaro_timestamp(?2)) ON CONFLICT(file_id) DO UPDATE SET last_opened=excluded.last_opened,last_opened_sort=excluded.last_opened_sort",
+            rusqlite::params![file_id, revaro_core::Timestamp::now().to_rfc3339()],
+        )
+        .map_err(|error| {
+            tracing::error!(%error, "game launch activity update failed");
+            ApiError::internal("游戏打开记录保存失败")
+        })?;
+        Ok(())
+    }).await?;
     let space = revaro_core::keys::sha256_hex(format!("{}:{}", f.id, f.object_key).as_bytes());
     let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":crate::modules::luneri::saves::save_space(user, &g.id),"legacy_save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
     if f.kind == revaro_core::model::FileKind::Directory {
