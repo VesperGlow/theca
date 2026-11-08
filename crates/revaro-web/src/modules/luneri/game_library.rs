@@ -160,6 +160,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                         let runtime_hint=match game.runtime_status.as_deref(){Some("processing")|Some("queued")=>game.runtime_total.map(|total|format!(" · 预处理 {}/{}",game.runtime_completed.unwrap_or(0),total)).unwrap_or_else(||" · 预处理中".to_owned()),Some("failed")=>" · 预处理失败（使用原始路径）".to_owned(),Some("ready")=>" · 运行资源就绪".to_owned(),_=>String::new()};
                         let detail=format!("{} · {}{}",engine,source_kind,runtime_hint);
                         let runtime_error=game.runtime_error.clone().unwrap_or_default();
+                        let has_runtime_error=!runtime_error.is_empty();
                         let game_id = game.id.clone();
                         let selected_id = game_id.clone();
                         let anchor_game_id = game_id.clone();
@@ -181,7 +182,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                                     <span class="game-start">{icons::play()}"开始游戏"</span>
                                 </FileCard>
                             </a>
-                            <Show when=move ||!runtime_error.is_empty()><p class="form-error">{runtime_error.clone()}</p></Show>
+                            <Show when=move ||has_runtime_error><p class="form-error">{runtime_error.clone()}</p></Show>
                             </article>}
                             .into_any()
                     } />
