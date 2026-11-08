@@ -61,7 +61,7 @@ test('Kirikiri starts crossing-block reads together and reuses them', async ({ p
   expect(result).toMatchObject({ parallel: 3, calls: 3, size: 409600, correct: true, cached: 409600 })
 })
 
-test('Siglus prefetches the neighbouring image off-thread and serves it without synchronous I/O', async ({ page }) => {
+test('Siglus prefetches a script-referenced image off-thread and serves it without synchronous I/O', async ({ page }) => {
   await page.addInitScript(() => {
     const NativeWorker = Worker
     window.Worker = class extends NativeWorker {
@@ -82,11 +82,11 @@ test('Siglus prefetches the neighbouring image off-thread and serves it without 
   const ranges: string[] = []
   await page.route('**/g/read-ahead/archive', route => {
     ranges.push(route.request().headers().range)
-    return route.fulfill({ status: 206, body: 'abc' })
+    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${route.request().headers().range.slice(6)}/6` }, body: 'abc' })
   })
   await page.route('**/galgame/siglus/pkg/game_launcher.js', route => route.fulfill({ contentType: 'text/javascript', body: `
     export default async function init() {}
-    export function start_siglus_from_directory() { globalThis.siglusReadFile('g00/a.g00') }
+    export function start_siglus_from_directory() { globalThis.siglusReadFile('g00/a.g00'); globalThis.siglusPrefetchResources(JSON.stringify({scene:'test',paths:['g00/b.g00'],urgent:false})); }
   ` }))
   await page.goto('/g/read-ahead')
   await expect.poll(() => page.evaluate(() => (window as any).__prefetched)).toBe(true)

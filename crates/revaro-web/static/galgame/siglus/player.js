@@ -1,5 +1,8 @@
 import { selectRenderer } from './renderer.js';
 import { createPresentation } from '../upscale/presentation.js';
+import { createDiagnostics } from './diagnostics.js';
+import { createResourceLoader } from './resource-loader.js';
+import { SuperResolution } from '../upscale/sr.js';
 
 const error = document.getElementById('error');
 const canvas = document.getElementById('siglus-canvas');
@@ -14,23 +17,20 @@ const cache = new Map();
 const startupPins = new Set();
 const cacheLimit = 64 * 1024 * 1024;
 let cacheBytes = 0;
-// Scene changes tend to request neighbouring G00/G01 and audio entries.  The
-// VM's file bridge is synchronous, so those requests cannot be made on demand
-// without blocking the main thread.  Fetch a small, bounded look-ahead in a
-// worker while the current scene is still running; completed resources land in
-// the same LRU used by the synchronous bridge.
-const resourceOrder = [];
-const resourceIndex = new Map();
-const prefetchQueue = [];
-const prefetching = new Set();
-const PREFETCH_LOOKAHEAD = 6;
-const PREFETCH_MAX_FILE = 8 * 1024 * 1024;
-const PREFETCH_BATCH_BYTES = 16 * 1024 * 1024;
-let prefetchWorker;
-let prefetchWorkerId = 0;
-let prefetchActive = false;
-let prefetchReservedBytes = 0;
-let prefetchTimer;
+const perf = createDiagnostics();
+const phase = (name, start, detail = {}) => perf.record(name, performance.now() - start, detail);
+let loader;
+let resourceCache;
+const startupAt = performance.now();
+if (perf.enabled) {
+    const render = SuperResolution.prototype.render;
+    SuperResolution.prototype.render = function (...args) {
+        const started = performance.now();
+        try { return render.apply(this, args); }
+        finally { phase('upscale-render', started, { gpuMs: this.gpuMs || 0 }); }
+    };
+}
+function presented() { perf.presented(); loader?.presented(); }
 // One current voice archive, independent of the small-resource LRU. Total
 // retained resource bytes stay bounded by 64 MiB + 64 MiB.
 let voicePack;
@@ -118,7 +118,7 @@ function startSoftwareCanvas() {
                 // the shared final-output pipeline sees the opaque picture.
                 backingContext.putImageData(image, 0, 0);
                 context.drawImage(backing, 0, 0);
-                window.LuneriPicture.present();
+                window.LuneriPicture.present(); presented();
                 paintedBytes = bytes; paintedRevision = revision;
             }
         }
@@ -128,7 +128,7 @@ function startSoftwareCanvas() {
 }
 for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, resumeAudio, { capture: true });
 const reads = [];
-window.siglusProbe = { reads, voiceReads: [], overlayReads: [], saveWrites: [], phase: 'loading' };
+window.siglusProbe = { reads, voiceReads: [], overlayReads: [], saveWrites: [], phase: 'loading', diagnostics: perf };
 
 function fail(reason) {
     // A Rust panic logs its cause before aborting with a generic WASM trap.
@@ -214,174 +214,25 @@ function cacheResource(file, data) {
     cache.set(file.path, data);
     cacheBytes += data.length;
 }
-function isPrefetchCandidate(file) {
-    return !!file && file.packed > 0 && file.size > 0
-        && file.packed <= PREFETCH_MAX_FILE && file.size <= PREFETCH_MAX_FILE
-        && /\.(?:g00|g01|g02|png|jpe?g|webp|bmp|tga|ogg|wav|mp[3a]|ovk)$/i.test(file.path);
-}
-function stopPrefetchWorker() {
-    if (!prefetchWorker) return;
-    prefetchWorker.terminate();
-    prefetchWorker = undefined;
-}
-function ensurePrefetchWorker() {
-    if (prefetchWorker || !globalThis.Worker) return prefetchWorker;
-    try {
-        prefetchWorker = new Worker(new URL('./resource-worker.js', import.meta.url));
-        prefetchWorker.onmessage = ({ data }) => {
-            const task = prefetchWorker?._revaroTasks?.get(data.id);
-            if (!task) return;
-            clearTimeout(task.timeout);
-            prefetchWorker._revaroTasks.delete(data.id);
-            prefetching.delete(task.file.path);
-            if (!data.error && data.bytes && cacheBytes + data.bytes.length <= cacheLimit - PREFETCH_MAX_FILE) {
-                cacheResource(task.file, data.bytes);
-            }
-            task.resolve();
-            schedulePrefetch();
-        };
-        prefetchWorker.onerror = event => {
-            event.preventDefault();
-            const tasks = prefetchWorker?._revaroTasks;
-            if (tasks) {
-                for (const task of tasks.values()) {
-                    clearTimeout(task.timeout);
-                    prefetching.delete(task.file.path);
-                    task.resolve();
-                }
-                tasks.clear();
-            }
-            stopPrefetchWorker();
-            prefetchActive = false;
-            if (prefetchQueue.length) schedulePrefetch();
-        };
-        prefetchWorker._revaroTasks = new Map();
-    } catch (_) {
-        prefetchWorker = undefined;
-    }
-    return prefetchWorker;
-}
-function prefetchFile(file) {
-    const worker = ensurePrefetchWorker();
-    if (!worker || !isPrefetchCandidate(file)) return Promise.resolve();
-    const id = ++prefetchWorkerId;
-    return new Promise(resolve => {
-        const timeout = setTimeout(() => {
-            worker._revaroTasks.delete(id);
-            stopPrefetchWorker();
-            resolve();
-        }, 10000);
-        worker._revaroTasks.set(id, { file, resolve, timeout });
-        try {
-            worker.postMessage({
-                id,
-                url: new URL(file.url || archiveUrl, location.href).href,
-                offset: file.offset,
-                packed: file.packed,
-                size: file.size,
-                method: file.method,
-                crc: file.crc,
-            });
-        } catch (_) {
-            clearTimeout(timeout);
-            worker._revaroTasks.delete(id);
-            resolve();
-        }
-    });
-}
-function pumpPrefetch() {
-    if (prefetchActive || !prefetchQueue.length) return;
-    let file;
-    while (prefetchQueue.length && !file) {
-        const candidate = prefetchQueue.shift();
-        if (!cache.has(candidate.path) && cacheBytes + candidate.size <= cacheLimit - PREFETCH_MAX_FILE) file = candidate;
-        else {
-            prefetching.delete(candidate.path);
-            prefetchReservedBytes -= candidate.size;
-        }
-    }
-    if (!file) return;
-    prefetchActive = true;
-    prefetchFile(file).finally(() => {
-        prefetching.delete(file.path);
-        prefetchReservedBytes -= file.size;
-        prefetchActive = false;
-        if (prefetchQueue.length) schedulePrefetch();
-    });
-}
-function schedulePrefetch() {
-    if (prefetchTimer || prefetchActive || !prefetchQueue.length) return;
-    const run = () => {
-        prefetchTimer = undefined;
-        pumpPrefetch();
-    };
-    if (typeof requestIdleCallback === 'function') {
-        prefetchTimer = requestIdleCallback(run, { timeout: 1500 });
-    } else {
-        prefetchTimer = setTimeout(run, 0);
-    }
-}
-function hintNextResources(file) {
-    const index = resourceIndex.get(file.path);
-    if (index === undefined) return;
-    // Leave headroom for the scene currently being decoded.  Prefetching when
-    // the LRU is full would evict useful resources and create a cache-thrash
-    // loop on the next transition.
-    let budget = Math.min(PREFETCH_BATCH_BYTES - prefetchReservedBytes, cacheLimit - cacheBytes - PREFETCH_MAX_FILE - prefetchReservedBytes);
-    if (budget <= 0) return;
-    for (let step = 1; step <= PREFETCH_LOOKAHEAD && budget > 0; step++) {
-        const candidate = resourceOrder[index + step];
-        if (!isPrefetchCandidate(candidate) || cache.has(candidate.path)
-            || prefetching.has(candidate.path) || candidate.size > budget) continue;
-        prefetching.add(candidate.path);
-        prefetchQueue.push(candidate);
-        prefetchReservedBytes += candidate.size;
-        budget -= candidate.size;
-    }
-    schedulePrefetch();
-}
 async function warmStartupResources() {
     const candidates = new Map();
-    for (const path of ['Gameexe.dat', 'Scene.pck']) {
+    for (const path of ['Gameexe.dat', 'Gameexe.ini', 'Scene.pck', 'Select.ini']) {
         const file = files.get(norm(path));
         if (file) candidates.set(file.path, file);
     }
     for (const file of files.values()) {
         if (/(^|\/)(font[^/]*\.(?:otf|ttf|ttc))$/i.test(file.path)) candidates.set(file.path, file);
     }
+    const started = performance.now();
     let budget = 48 * 1024 * 1024;
-    const tasks = Array.from(candidates.values()).filter(file => {
-        if (file.size <= 0 || file.size > 32 * 1024 * 1024 || file.packed <= 0
-            || file.packed > 32 * 1024 * 1024 || file.size > budget) return false;
-        budget -= file.size;
-        return true;
-    });
-    if (!tasks.length || !globalThis.Worker) return;
-    let worker;
-    try {
-        worker = new Worker(new URL('./resource-worker.js', import.meta.url));
-        for (let id = 0; id < tasks.length; id++) {
-            const file = tasks[id];
-            const bytes = await new Promise((resolve, reject) => {
-                const timeout = setTimeout(() => reject(Error('Resource prefetch timed out')), 30000);
-                worker.onmessage = ({ data }) => {
-                    if (data.id !== id) return;
-                    clearTimeout(timeout);
-                    data.error ? reject(Error(data.error)) : resolve(data.bytes);
-                };
-                worker.onerror = event => { event.preventDefault(); clearTimeout(timeout); reject(Error('Resource prefetch worker failed')); };
-                worker.postMessage({ id, url: new URL(file.url || archiveUrl, location.href).href,
-                    offset: file.offset, packed: file.packed, size: file.size, method: file.method, crc: file.crc });
-            });
-            cacheResource(file, bytes);
-            if (/\.(?:otf|ttf|ttc)$/i.test(file.path) && cache.has(file.path)) startupPins.add(file.path);
-            record(reads, { path: file.path, source: file.path, bytes: file.packed, status: 206, prefetch: true });
-        }
-    } catch (error) {
-        // Optional warmup: unsupported workers/offline requests keep the VM's
-        // validated read fallback and any already-warmed resources.
-        console.warn('Resource prefetch unavailable:', error.message);
-    } finally { worker?.terminate(); }
+    await loader.startup([...candidates.values()].filter(file => {
+        if (file.size > budget) return false;
+        budget -= file.size; return true;
+    }));
+    for (const file of candidates.values()) {
+        if (/\.(?:otf|ttf|ttc)$/i.test(file.path) && cache.has(file.path)) startupPins.add(file.path);
+    }
+    phase('startup-resources', started);
 }
 function read(path, retain = true) {
     const key = norm(path);
@@ -396,7 +247,7 @@ function read(path, retain = true) {
         const hit = cache.get(file.path);
         cache.delete(file.path);
         cache.set(file.path, hit);
-        hintNextResources(file);
+        perf.record('memory-read', 0, { path: file.path, bytes: hit.length });
         return hit;
     }
     if (!file.packed) return new Uint8Array();
@@ -405,20 +256,32 @@ function read(path, retain = true) {
         || file.packed > 512 * 1024 * 1024 || file.size > 512 * 1024 * 1024) {
         throw Error(`Invalid or oversized ZIP resource: ${path}`);
     }
+    let started = performance.now();
     const xhr = new XMLHttpRequest();
     xhr.open('GET', file.url || archiveUrl, false);
+    if (file.etag) xhr.setRequestHeader('If-Match', file.etag);
     xhr.setRequestHeader('Range', `bytes=${file.offset}-${file.offset + file.packed - 1}`);
     xhr.overrideMimeType('text/plain; charset=x-user-defined');
     xhr.send();
     if (xhr.status !== 206) throw Error(`Range read failed (${xhr.status}): ${path}`);
+    phase('sync-network-fallback', started, { path: file.path, bytes: file.packed });
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(xhr.getResponseHeader('Content-Range') || '');
+    if (!range || Number(range[1]) !== file.offset || Number(range[2]) !== file.offset + file.packed - 1
+        || !Number.isSafeInteger(Number(range[3])) || Number(range[3]) <= Number(range[2])
+        || (file.total != null && Number(range[3]) !== file.total)
+        || (file.etag && xhr.getResponseHeader('ETag') !== file.etag)) throw Error(`Invalid resource Content-Range: ${path}`);
+    started = performance.now();
     const text = xhr.responseText;
     const packed = new Uint8Array(text.length);
     for (let i = 0; i < text.length; i++) packed[i] = text.charCodeAt(i) & 255;
+    if (packed.length !== file.packed) throw Error(`Truncated resource: ${path}`);
+    phase('sync-byte-copy', started, { path: file.path });
+    started = performance.now();
     const data = file.method === 0 ? packed : fflate.inflateSync(packed, { out: new Uint8Array(file.size) });
+    phase('zip-inflate-main', started, { path: file.path });
     if (data.length !== file.size || (file.crc != null && crc32(data) !== file.crc)) throw Error(`Resource size/CRC mismatch: ${path}`);
     if (retain) cacheResource(file, data);
     record(reads, { path, source: file.path, bytes: packed.length, status: xhr.status });
-    hintNextResources(file);
     return data;
 }
 globalThis.siglusReadOvkEntry = (path, number) => {
@@ -426,8 +289,8 @@ globalThis.siglusReadOvkEntry = (path, number) => {
     const identity = file?.path || key;
     const source = overlay.get(key) || file;
     let pack = voicePack?.path === identity && voicePack.source === source ? voicePack : null;
-    if (!pack) {
-        const bytes = read(path, false);
+    if (!pack?.entries) {
+        const bytes = pack?.bytes || read(path, false);
         const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         if (bytes.length < 4) throw Error('OVK header truncated');
         const count = view.getUint32(0, true);
@@ -482,6 +345,76 @@ function openDb() {
         };
     });
 }
+async function loadIndex() {
+    const started = performance.now();
+    const response = await fetch(`${gameBase}/manifest`, { cache: 'no-store' });
+    // Older local harnesses expose /index only. Authorization failures never use a stale index.
+    if (response.status === 404) {
+        const legacy = await fetch(`${gameBase}/index`, { cache: 'no-store' });
+        if (!legacy.ok) throw Error(`无法读取游戏目录（HTTP ${legacy.status}）`);
+        const value = await legacy.json(); phase('resource-index', started, { hit: false }); return value;
+    }
+    if (!response.ok) throw Error(`无法读取游戏信息（HTTP ${response.status}）`);
+    const value = await response.json();
+    if (!value.content_version) {
+        const index = await fetch(`${gameBase}/index`, { cache: 'no-store' });
+        if (!index.ok) throw Error(`无法读取游戏目录（HTTP ${index.status}）`);
+        return index.json();
+    }
+    resourceCache = new SiglusResourceCache(value.game_id || value.save_space, value.content_version);
+    if (value.entries) { phase('resource-index', started, { hit: false, directory: true }); return value; }
+    const cached = await resourceCache.get('index-v1');
+    if (cached) {
+        try {
+            const entries = JSON.parse(new TextDecoder().decode(cached));
+            if (!Array.isArray(entries) || entries.some(file => !file || typeof file.path !== 'string' || ![file.offset, file.packed, file.size].every(Number.isSafeInteger))) throw Error('Invalid cached index');
+            phase('resource-index', started, { hit: true }); return { ...value, entries };
+        } catch (_) { await resourceCache.remove('index-v1'); }
+    }
+    const index = await fetch(`${gameBase}/index`, { cache: 'no-store' });
+    if (!index.ok) throw Error(`无法读取游戏目录（HTTP ${index.status}）`);
+    const full = await index.json();
+    if (full.content_version !== value.content_version) throw Error('游戏资源已更新，请刷新页面');
+    await resourceCache.put('index-v1', new TextEncoder().encode(JSON.stringify(full.entries)));
+    phase('resource-index', started, { hit: false });
+    return { ...value, entries: full.entries };
+}
+function installCacheControls() {
+    const panel = document.createElement('details'); panel.id = 'resource-cache';
+    const summary = document.createElement('summary'); summary.textContent = '本地缓存'; panel.append(summary);
+    const description = document.createElement('p'); description.textContent = '默认按需缓存。完整缓存仅下载游戏资源，存档仍与服务端同步。'; panel.append(description);
+    const download = document.createElement('button'); download.textContent = '缓存完整游戏'; panel.append(download);
+    const cancel = document.createElement('button'); cancel.textContent = '取消下载'; cancel.hidden = true; panel.append(cancel);
+    const clear = document.createElement('button'); clear.textContent = '清理资源缓存'; panel.append(clear);
+    const progress = document.createElement('progress'); progress.max = 1; progress.value = 0; progress.hidden = true; panel.append(progress);
+    const status = document.createElement('p'); status.setAttribute('role', 'status'); panel.append(status);
+    let active = false;
+    download.onclick = async () => {
+        if (active) return;
+        active = true; download.disabled = clear.disabled = true; cancel.hidden = false; progress.hidden = false;
+        status.textContent = '正在准备完整缓存…';
+        try {
+            await loader.cacheAll([...files.values()], ({ done, total }) => {
+                progress.value = done / total;
+                status.textContent = `${(done / 1024 ** 2).toFixed(1)} / ${(total / 1024 ** 2).toFixed(1)} MiB`;
+            });
+            status.textContent = '游戏资源已完整缓存';
+        } catch (error) { status.textContent = error.name === 'AbortError' ? '已取消，完成的缓存会保留' : error.message; }
+        finally { active = false; download.disabled = clear.disabled = false; cancel.hidden = true; }
+    };
+    cancel.onclick = () => loader.cancel();
+    clear.onclick = async () => {
+        clear.disabled = download.disabled = true;
+        try { await loader.clear(); await resourceCache?.clear(); status.textContent = '游戏资源缓存已清理'; }
+        catch (_) { status.textContent = '缓存清理失败，可重新尝试'; }
+        finally { clear.disabled = download.disabled = false; }
+    };
+    if (perf.enabled) {
+        const exportButton = document.createElement('button'); exportButton.textContent = '导出性能诊断'; exportButton.onclick = () => globalThis.siglusExportDiagnostics(); panel.append(exportButton);
+    }
+    for (const type of ['pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel']) panel.addEventListener(type, event => event.stopPropagation());
+    document.body.append(panel);
+}
 async function start() {
     try {
         siglusProbe.renderer = await selectRenderer();
@@ -491,30 +424,19 @@ async function start() {
             canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
             canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
         }
-        const response = await fetch(`${gameBase}/index`);
-        if (!response.ok) throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
-        meta = await response.json();
+        meta = await loadIndex();
+        if (!meta.directory && meta.archive_size != null) {
+            for (const file of meta.entries) file.total = meta.archive_size;
+        }
         window.LuneriPicture = createPresentation(canvas, meta.game_id || meta.save_space);
         globalThis.__revaroNativeOutput = true;
         globalThis.__revaroPresent = () => {
-            if (siglusProbe.renderer.backend !== 'software') window.LuneriPicture.present();
+            if (siglusProbe.renderer.backend !== 'software') { window.LuneriPicture.present(); presented(); }
         };
         profile = norm(meta.entry) === 'scene.chs' ? 'chinese' : 'original';
         siglusProbe.profile = profile;
         for (const file of meta.entries) {
             if (!/^(savedata|save)\//i.test(file.path)) index(file.path, file);
-        }
-        // Keep the archive's stable path order for read-ahead.  The server
-        // index is sorted by path, which groups the image/audio families used
-        // by adjacent scene transitions without requiring engine changes.
-        const seenResources = new Set();
-        for (const item of meta.entries) {
-            const file = files.get(norm(item.path));
-            if (file && !seenResources.has(file.path)) {
-                seenResources.add(file.path);
-                resourceIndex.set(file.path, resourceOrder.length);
-                resourceOrder.push(file);
-            }
         }
         if (profile === 'chinese') {
             for (const [from, to] of [['scene.chs', 'Scene.pck'], ['gameexe.chs', 'Gameexe.dat']]) {
@@ -526,6 +448,14 @@ async function start() {
                 if (/^g00\/.*\.g01$/i.test(file.path)) index(file.path.slice(0, -1) + '0', file);
             }
         }
+        loader = createResourceLoader({ files, archiveUrl, cache: { has: path => cache.has(path) || voicePack?.path === path }, retain: (file, bytes) => {
+            if (/\.ovk$/i.test(file.path) && bytes.length <= voicePackLimit) voicePack = { path: file.path, source: file, bytes };
+            else cacheResource(file, bytes);
+            record(reads, { path: file.path, source: file.path, bytes: file.packed, status: 206, prefetch: true });
+        }, perf });
+        await loader.configure(meta);
+        globalThis.siglusResourceState = () => ({ ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
+        installCacheControls();
         await warmStartupResources();
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
@@ -578,8 +508,14 @@ async function start() {
             overlay.set('key.toml', new TextEncoder().encode(meta.key_config));
             indexChildren('key.toml');
         }
-        const { default: init, start_siglus_from_directory } = await import('/galgame/siglus/pkg/game_launcher.js');
-        await init();
+        const { default: init, start_siglus_from_directory, siglus_wasm_config_resources } = await import('/galgame/siglus/pkg/game_launcher.js');
+        const wasmAt = performance.now();
+        await init(); phase('wasm-init', wasmAt);
+        if (siglus_wasm_config_resources) {
+            const configAt = performance.now();
+            await loader.configureReferences(JSON.parse(siglus_wasm_config_resources()));
+            phase('configured-resources', configAt);
+        }
         canvas.focus();
         await start_siglus_from_directory('siglus-canvas', JSON.stringify(
             Array.from(files, ([path, file]) => ({ path, size: file.size, lastModified: 0 })),
@@ -589,6 +525,7 @@ async function start() {
         if (!failed) {
             loading.hidden = true;
             siglusProbe.phase = 'running';
+            phase('launcher-init', startupAt);
         }
     } catch (reason) {
         fail(reason);

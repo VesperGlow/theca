@@ -1,0 +1,697 @@
+diff --git a/crates/siglus_scene_vm/src/assets/mod.rs b/crates/siglus_scene_vm/src/assets/mod.rs
+index 2c73a4a..64ac262 100644
+--- a/crates/siglus_scene_vm/src/assets/mod.rs
++++ b/crates/siglus_scene_vm/src/assets/mod.rs
+@@ -31,6 +31,11 @@ pub fn load_image_any(path: &Path, g00_frame_index: usize) -> Result<RgbaImage>
+         .unwrap_or("")
+         .to_ascii_lowercase();
+
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    if let Some(decoded) = crate::browser_resources::take_decoded(path) {
++        if let Some(frame) = decoded.frames.into_iter().nth(g00_frame_index) { return Ok(frame); }
++    }
++
+     match ext.as_str() {
+         "g00" => {
+             let bytes = crate::resource::read_file_bytes(path)
+diff --git a/crates/siglus_scene_vm/src/browser_resources.rs b/crates/siglus_scene_vm/src/browser_resources.rs
+new file mode 100644
+index 0000000..414e238
+--- /dev/null
++++ b/crates/siglus_scene_vm/src/browser_resources.rs
+@@ -0,0 +1,250 @@
++//! Optional Revaro resource bridge. Legacy directory launchers keep their normal reads.
++#![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++use crate::assets::{
++    RgbaImage,
++    g00::{DecodedG00, G00Type},
++};
++use js_sys::{Array, Function, Object, Reflect, Uint8Array};
++use std::path::Path;
++use wasm_bindgen::{JsCast, prelude::*};
++
++fn call(name: &str, value: &JsValue) -> Option<JsValue> {
++    let function = Reflect::get(&js_sys::global(), &JsValue::from_str(name))
++        .ok()?
++        .dyn_into::<Function>()
++        .ok()?;
++    function.call1(&JsValue::UNDEFINED, value).ok()
++}
++pub fn pending() -> bool {
++    Reflect::get(
++        &js_sys::global(),
++        &JsValue::from_str("siglusResourcesPending"),
++    )
++    .ok()
++    .and_then(|v| v.as_bool())
++    .unwrap_or(false)
++}
++pub fn timing(stage: &str, started: f64) {
++    let Some(function) = Reflect::get(&js_sys::global(), &JsValue::from_str("siglusRecordTiming"))
++        .ok()
++        .and_then(|v| v.dyn_into::<Function>().ok())
++    else {
++        return;
++    };
++    let _ = function.call2(
++        &JsValue::UNDEFINED,
++        &JsValue::from_str(stage),
++        &JsValue::from_f64(clock() - started),
++    );
++}
++// JS uses performance.now() so this clock is shared with its diagnostic events.
++#[wasm_bindgen]
++extern "C" {
++    #[wasm_bindgen(js_namespace = performance, js_name = now)]
++    pub fn clock() -> f64;
++}
++
++pub fn canonical_path(path: &Path) -> std::path::PathBuf {
++    call(
++        "siglusCanonicalResourcePath",
++        &JsValue::from_str(&path.to_string_lossy()),
++    )
++    .and_then(|value| value.as_string())
++    .map(std::path::PathBuf::from)
++    .unwrap_or_else(|| path.to_path_buf())
++}
++
++pub fn take_decoded(path: &Path) -> Option<DecodedG00> {
++    let value = call(
++        "siglusTakeDecodedImage",
++        &JsValue::from_str(&path.to_string_lossy()),
++    )?;
++    let frames = Array::from(&Reflect::get(&value, &JsValue::from_str("frames")).ok()?);
++    if frames.length() == 0 || frames.length() > 4096 {
++        return None;
++    }
++    let mut images = Vec::new();
++    let mut original_sizes = Vec::new();
++    for frame in frames.iter() {
++        let number = |name: &str| {
++            Reflect::get(&frame, &JsValue::from_str(name))
++                .ok()?
++                .as_f64()
++        };
++        let width = number("width")? as u32;
++        let height = number("height")? as u32;
++        let rgba = Reflect::get(&frame, &JsValue::from_str("rgba"))
++            .ok()?
++            .dyn_into::<Uint8Array>()
++            .ok()?
++            .to_vec();
++        if width == 0
++            || height == 0
++            || u64::from(width) * u64::from(height) * 4 != rgba.len() as u64
++        {
++            return None;
++        }
++        original_sizes.push((
++            number("originalWidth")? as u32,
++            number("originalHeight")? as u32,
++        ));
++        images.push(RgbaImage {
++            width,
++            height,
++            center_x: number("centerX")? as i32,
++            center_y: number("centerY")? as i32,
++            rgba,
++        });
++    }
++    Some(DecodedG00 {
++        kind: G00Type::TypeDir,
++        width: images[0].width,
++        height: images[0].height,
++        frames: images,
++        original_sizes,
++    })
++}
++
++/// Resolve configured bootstrap tables and message UI through the engine's
++/// own Gameexe parser and resource resolver, preserving append/extension rules.
++#[wasm_bindgen]
++pub fn siglus_wasm_config_resources() -> String {
++    let project = Path::new(".");
++    let Some(config) = crate::host::SiglusHost::try_load_gameexe(project) else {
++        return serde_json::json!({"boot":[],"images":[]}).to_string();
++    };
++    let mut boot = Vec::new();
++    for (key, extension) in [
++        ("CGTABLE_FILE", "cgm"),
++        ("THUMBTABLE_FILE", "dat"),
++        ("TONECURVE_FILE", "tcr"),
++    ] {
++        if let Some(value) = config.get_unquoted(key) {
++            let path = Path::new(value);
++            for mut candidate in [project.join(path), project.join("dat").join(path)] {
++                if candidate.extension().is_none() {
++                    candidate.set_extension(extension);
++                }
++                if let Ok(Some(path)) = crate::resource::resolve_game_file(&candidate) {
++                    boot.push(path.to_string_lossy().into_owned());
++                    break;
++                }
++            }
++        }
++    }
++    let mut images = Vec::new();
++    for entry in &config.entries {
++        if ![
++            "MWND", "WAKU", "SELBTN", "MSGBTN", "ICON", "CURSOR", "KEY", "EMOJI",
++        ]
++        .iter()
++        .any(|prefix| entry.key.contains(prefix))
++        {
++            continue;
++        }
++        for index in 0..entry.value_items.len() {
++            let Some(name) = entry.item_unquoted(index) else {
++                continue;
++            };
++            if let Ok((path, _)) = crate::resource::find_g00_image(project, name) {
++                let path = path.to_string_lossy().into_owned();
++                if !images.contains(&path) {
++                    images.push(path);
++                }
++            }
++        }
++    }
++    serde_json::json!({"boot":boot,"images":images}).to_string()
++}
++
++/// Runs in the resource Worker too: exactly the same decoder and cut metadata as gameplay.
++#[wasm_bindgen]
++pub fn siglus_wasm_decode_image(bytes: &[u8], extension: &str) -> Result<JsValue, JsValue> {
++    let decoded = if matches!(extension, "g00" | "g01" | "g02") {
++        crate::assets::g00::decode_g00(bytes).map_err(|e| JsValue::from_str(&e.to_string()))?
++    } else {
++        let image = image::load_from_memory(bytes)
++            .map_err(|e| JsValue::from_str(&e.to_string()))?
++            .to_rgba8();
++        let (width, height) = image.dimensions();
++        DecodedG00 {
++            kind: G00Type::TypeDir,
++            width,
++            height,
++            original_sizes: vec![(width, height)],
++            frames: vec![RgbaImage {
++                width,
++                height,
++                center_x: 0,
++                center_y: 0,
++                rgba: image.into_raw(),
++            }],
++        }
++    };
++    let output = Object::new();
++    let frames = Array::new();
++    let mut total = 0usize;
++    for (index, image) in decoded.frames.into_iter().enumerate() {
++        total += image.rgba.len();
++        if total > 96 * 1024 * 1024 {
++            return Err(JsValue::from_str("Decoded album exceeds prefetch budget"));
++        }
++        let frame = Object::new();
++        let original = decoded
++            .original_sizes
++            .get(index)
++            .copied()
++            .unwrap_or((image.width, image.height));
++        for (name, number) in [
++            ("width", image.width as f64),
++            ("height", image.height as f64),
++            ("centerX", image.center_x as f64),
++            ("centerY", image.center_y as f64),
++            ("originalWidth", original.0 as f64),
++            ("originalHeight", original.1 as f64),
++        ] {
++            Reflect::set(&frame, &JsValue::from_str(name), &JsValue::from_f64(number))?;
++        }
++        Reflect::set(
++            &frame,
++            &JsValue::from_str("rgba"),
++            &Uint8Array::from(image.rgba.as_slice()),
++        )?;
++        frames.push(&frame);
++    }
++    Reflect::set(&output, &JsValue::from_str("frames"), &frames)?;
++    Reflect::set(
++        &output,
++        &JsValue::from_str("byteLength"),
++        &JsValue::from_f64(total as f64),
++    )?;
++    Ok(output.into())
++}
++
++pub fn prepare(scene: Option<&str>, pc: usize, paths: &[String], urgent: bool) -> bool {
++    let value = serde_json::json!({"scene": scene, "pc": pc, "paths": paths, "urgent": urgent});
++    call(
++        "siglusPrefetchResources",
++        &JsValue::from_str(&value.to_string()),
++    )
++    .and_then(|v| v.as_bool())
++    .unwrap_or(false)
++}
++
++thread_local! { static WARM_TEXTURES: std::cell::RefCell<std::collections::VecDeque<crate::image_manager::ImageKey>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) }; }
++pub fn enqueue_textures(keys: Vec<crate::image_manager::ImageKey>) {
++    WARM_TEXTURES.with(|queue| {
++        let mut queue = queue.borrow_mut();
++        for key in keys {
++            if queue.len() >= 128 {
++                break;
++            }
++            if !queue.contains(&key) {
++                queue.push_back(key);
++            }
++        }
++    });
++}
++pub fn next_texture() -> Option<crate::image_manager::ImageKey> {
++    WARM_TEXTURES.with(|queue| queue.borrow_mut().pop_front())
++}
+diff --git a/crates/siglus_scene_vm/src/host.rs b/crates/siglus_scene_vm/src/host.rs
+index b9672a7..bf7407d 100644
+--- a/crates/siglus_scene_vm/src/host.rs
++++ b/crates/siglus_scene_vm/src/host.rs
+@@ -581,6 +581,8 @@ impl SiglusHost {
+     pub fn step(&mut self, dt_ms: u32) -> Result<bool> {
+         let _ = dt_ms;
+         self.last_step = Some(Instant::now());
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        self.vm.hint_browser_resources();
+         if self.native_messagebox_pending() {
+             return Ok(false);
+         }
+@@ -592,9 +594,45 @@ impl SiglusHost {
+             crate::render::vita_stats::phase(crate::render::vita_stats::PUMP, start);
+         }
+         self.redraw()?;
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        self.warm_browser_resources();
+         Ok(self.pending_exit || (self.vm.is_halted() && self.flow.stack.is_empty()))
+     }
+
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    fn warm_browser_resources(&mut self) {
++        use wasm_bindgen::{JsCast, JsValue};
++        let global = js_sys::global();
++        let Some(function) =
++            js_sys::Reflect::get(&global, &JsValue::from_str("siglusNextWarmImage"))
++                .ok()
++                .and_then(|v| v.dyn_into::<js_sys::Function>().ok())
++        else {
++            return;
++        };
++        if let Some(path) = function
++            .call0(&JsValue::UNDEFINED)
++            .ok()
++            .and_then(|v| v.as_string())
++        {
++            if let Ok(keys) = self
++                .vm
++                .ctx
++                .images
++                .warm_browser_image(std::path::Path::new(&path))
++            {
++                crate::browser_resources::enqueue_textures(keys);
++            }
++        }
++        if let Some(key) = crate::browser_resources::next_texture() {
++            if let RenderBackend::Gpu(renderer) = &self.renderer {
++                let _ = renderer
++                    .borrow_mut()
++                    .prewarm_texture(&self.vm.ctx.images, key);
++            }
++        }
++    }
++
+     pub fn cancel_platform_input(&mut self) {
+         self.vm.ctx.cancel_platform_input();
+         self.script_needs_pump = true;
+@@ -851,7 +889,7 @@ impl SiglusHost {
+         }
+     }
+
+-    fn try_load_gameexe(project_dir: &Path) -> Option<GameexeConfig> {
++    pub(crate) fn try_load_gameexe(project_dir: &Path) -> Option<GameexeConfig> {
+         let path = crate::resource::find_initial_gameexe_path(project_dir).ok()?;
+         let raw = crate::resource::read_file_bytes(&path).ok()?;
+         if path
+@@ -1536,6 +1574,11 @@ impl SiglusHost {
+                 ProcType::Script => {
+                     let proc_gen_before = self.vm.proc_generation();
+                     let running = self.vm.run_script_proc_continue()?;
++                    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++                    if crate::browser_resources::pending() {
++                        self.script_needs_pump = true;
++                        break;
++                    }
+                     if self.vm.take_runtime_load_completed() {
+                         self.finish_runtime_load();
+                         continue;
+@@ -1995,7 +2038,11 @@ impl SiglusHost {
+                     &wasm_bindgen::JsValue::from_str(&serde_json::to_string(&sprites).unwrap()),
+                 );
+             }
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            let render_started = crate::browser_resources::clock();
+             self.renderer.render_frame(&self.vm.ctx.images, &frame)?;
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            crate::browser_resources::timing("engine-render", render_started);
+             #[cfg(target_os = "horizon")]
+             if switch_trace_enabled {
+                 crate::switch_host::report_switch_diagnostic(&format!(
+diff --git a/crates/siglus_scene_vm/src/image_manager.rs b/crates/siglus_scene_vm/src/image_manager.rs
+index de4b027..0d5e87d 100644
+--- a/crates/siglus_scene_vm/src/image_manager.rs
++++ b/crates/siglus_scene_vm/src/image_manager.rs
+@@ -654,6 +654,8 @@ impl ImageManager {
+                 self.project_dir.join(path)
+             };
+         let resolved = crate::resource::resolve_game_file(&requested)?.unwrap_or(requested);
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        let resolved = crate::browser_resources::canonical_path(&resolved);
+
+         // Tona3 composes cuts from an already-loaded C_d3d_album. Preserve the
+         // original clamp-to-last-cut behavior while reusing that same album
+@@ -746,10 +748,21 @@ impl ImageManager {
+             self.keep_recent_album(&album);
+             return Ok(album);
+         }
+-        let bytes = crate::resource::read_file_bytes(resolved)
+-            .with_context(|| format!("read g00 album {:?}", resolved))?;
+-        let decoded = crate::assets::g00::decode_g00(&bytes)
+-            .with_context(|| format!("decode g00 album {:?}", resolved))?;
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        let prefetched = crate::browser_resources::take_decoded(resolved);
++        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
++        let prefetched: Option<crate::assets::g00::DecodedG00> = None;
++        let decoded = if let Some(decoded) = prefetched { decoded } else {
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            let started = crate::browser_resources::clock();
++            let bytes = crate::resource::read_file_bytes(resolved)
++                .with_context(|| format!("read g00 album {:?}", resolved))?;
++            let decoded = crate::assets::g00::decode_g00(&bytes)
++                .with_context(|| format!("decode g00 album {:?}", resolved))?;
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            crate::browser_resources::timing("image-decode-main", started);
++            decoded
++        };
+         if decoded.frames.is_empty() {
+             bail!("g00 has no frames: {:?}", resolved);
+         }
+@@ -789,6 +802,21 @@ impl ImageManager {
+     }
+
+     /// Load an image from an explicit path (relative to project_dir if not absolute).
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    pub fn warm_browser_image(&mut self, path: &Path) -> Result<Vec<ImageKey>> {
++        let id = self.load_file(path, 0)?;
++        self.keep_recent_album(&id.album);
++        Ok((0..self.album_len(&id)).filter_map(|cut| id.album_cut(cut).map(|id| id.key())).collect())
++    }
++
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    pub fn browser_image_cached(&self, path: &Path) -> bool {
++        let canonical = crate::browser_resources::canonical_path(path);
++        let path = canonical.as_path();
++        self.g00_album_to_ids.get(path).is_some_and(|album| album.strong_count() > 0)
++            || self.key_to_id.get(&ImageSourceKey { path: path.to_path_buf(), frame_index: 0 }).is_some_and(|id| id.album.strong_count() > 0)
++    }
++
+     pub fn load_file(&mut self, path: &Path, frame_index: usize) -> Result<ImageHandle> {
+         let requested = if path.is_absolute() {
+             path.to_path_buf()
+@@ -801,6 +829,8 @@ impl ImageManager {
+             self.project_dir.join(path)
+         };
+         let resolved = crate::resource::resolve_game_file(&requested)?.unwrap_or(requested);
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        let resolved = crate::browser_resources::canonical_path(&resolved);
+
+         let key = ImageSourceKey {
+             path: resolved.clone(),
+@@ -816,7 +846,7 @@ impl ImageManager {
+             .and_then(|value| value.to_str())
+             .unwrap_or("")
+             .to_ascii_lowercase();
+-        if ext == "g00" {
++        if matches!(ext.as_str(), "g00" | "g01" | "g02") {
+             // C_tnm_d3d_resource_manager::create_album_from_g00() loads and
+             // caches the complete album once. GAN then only changes PATNO.
+             // Do the same here: the first requested cut decodes the G00 once
+diff --git a/crates/siglus_scene_vm/src/lib.rs b/crates/siglus_scene_vm/src/lib.rs
+index ee571c2..6b0cd65 100644
+--- a/crates/siglus_scene_vm/src/lib.rs
++++ b/crates/siglus_scene_vm/src/lib.rs
+@@ -80,3 +80,6 @@ pub mod display_ffi;
+ pub mod desktop_config;
+ #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+ pub mod desktop_icon;
++
++#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++pub mod browser_resources;
+diff --git a/crates/siglus_scene_vm/src/render/mod.rs b/crates/siglus_scene_vm/src/render/mod.rs
+index a4bd92c..9aed482 100644
+--- a/crates/siglus_scene_vm/src/render/mod.rs
++++ b/crates/siglus_scene_vm/src/render/mod.rs
+@@ -3359,7 +3359,17 @@ impl Renderer {
+         }
+     }
+
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    pub fn prewarm_texture(&mut self, images: &ImageManager, key: ImageKey) -> Result<()> {
++        self.organize_textures(images);
++        self.ensure_texture_uploaded(images, key)
++    }
++
+     fn ensure_texture_uploaded(&mut self, images: &ImageManager, key: ImageKey) -> Result<()> {
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        let started = crate::browser_resources::clock();
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        let missing = !self.textures.contains_key(&key);
+         let Some(id) = images.image_handle(key) else {
+             return Ok(());
+         };
+@@ -3395,6 +3405,8 @@ impl Renderer {
+             )?;
+             self.textures.insert(id.key(), tex);
+         }
++        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++        if missing { crate::browser_resources::timing("texture-upload", started); }
+         Ok(())
+     }
+
+diff --git a/crates/siglus_scene_vm/src/scene_stream.rs b/crates/siglus_scene_vm/src/scene_stream.rs
+index 4c77470..0cd8b8f 100644
+--- a/crates/siglus_scene_vm/src/scene_stream.rs
++++ b/crates/siglus_scene_vm/src/scene_stream.rs
+@@ -588,6 +588,29 @@ impl<'a> SceneStream<'a> {
+         (end <= self.scn.len()).then_some(end)
+     }
+
++    /// Literal references from structurally decoded instructions after the live PC.
++    /// Never execute speculative branches or interpret arbitrary operand bytes.
++    pub fn resource_string_lookahead(&self, string_form: i32) -> Vec<String> {
++        let mut pc = self.pc;
++        let mut values = Vec::new();
++        for _ in 0..256 {
++            let Some(&opcode) = self.scn.get(pc) else { break; };
++            if opcode == crate::runtime::constants::cd::PUSH {
++                let mut pos = pc + 1;
++                if read_i32_at(self.scn, &mut pos) == Some(string_form) {
++                    if let Some(id) = read_i32_at(self.scn, &mut pos).and_then(|id| usize::try_from(id).ok()) {
++                        if let Ok(value) = self.get_string(id) { values.push(value); }
++                    }
++                }
++            }
++            if matches!(opcode, crate::runtime::constants::cd::GOTO | crate::runtime::constants::cd::RETURN | crate::runtime::constants::cd::EOF) { break; }
++            let Some(end) = self.instruction_end(pc) else { break; };
++            if end <= pc { break; }
++            pc = end;
++        }
++        values
++    }
++
+     pub fn new(chunk: &'a [u8]) -> Result<Self> {
+         Self::new_with_string_codec(chunk, SceneStringCodec::Xor)
+     }
+diff --git a/crates/siglus_scene_vm/src/vm.rs b/crates/siglus_scene_vm/src/vm.rs
+index e8396f2..36d2153 100644
+--- a/crates/siglus_scene_vm/src/vm.rs
++++ b/crates/siglus_scene_vm/src/vm.rs
+@@ -1084,6 +1084,150 @@ impl<'a> SceneVm<'a> {
+         self.current_scene_name.as_deref()
+     }
+
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    pub fn browser_resource_paths(&self, names: &[String]) -> Vec<String> {
++        let project = self.ctx.images.project_dir();
++        let append = self.ctx.images.current_append_dir();
++        let mut paths = Vec::new();
++        for name in names
++            .iter()
++            .filter(|name| !name.is_empty() && name.len() <= 512)
++        {
++            let components = crate::image_manager::g00_composite_component_names(name)
++                .unwrap_or_else(|| vec![name.clone()]);
++            for name in components {
++                if let Ok((path, _)) =
++                    crate::resource::find_g00_image_with_append_dir(project, append, &name)
++                {
++                    if !self.ctx.images.browser_image_cached(&path) {
++                        if !paths.contains(&path.to_string_lossy().into_owned()) {
++                            paths.push(path.to_string_lossy().into_owned());
++                        }
++                    }
++                }
++                if let Ok((path, _)) =
++                    crate::resource::find_mov_path_with_append_dir(project, append, &name)
++                {
++                    if !paths.contains(&path.to_string_lossy().into_owned()) {
++                        paths.push(path.to_string_lossy().into_owned());
++                    }
++                }
++                for subdir in ["bgm", "koe", "se"] {
++                    if let Ok((path, _)) = crate::resource::find_audio_path_with_append_dir(
++                        project, append, subdir, &name,
++                    ) {
++                        if !paths.contains(&path.to_string_lossy().into_owned()) {
++                            paths.push(path.to_string_lossy().into_owned());
++                        }
++                    }
++                }
++            }
++        }
++        paths.into_iter().take(24).collect()
++    }
++
++    // Inspect scalar argument metadata without consuming the command or stacks.
++    // Numeric KOE references are not filenames and must use the same resolver
++    // as playback, rather than speculating over every integer in the script.
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    fn browser_command_voice_path(&self) -> Option<String> {
++        use crate::runtime::forms::codes::{FM_GLOBAL, FM_MWND, elm_value::*};
++        let mut pc = self.stream.pc.checked_add(5)?;
++        let read = |pos: &mut usize| -> Option<i32> {
++            let value = i32::from_le_bytes(
++                self.stream
++                    .scn
++                    .get(*pos..pos.checked_add(4)?)?
++                    .try_into()
++                    .ok()?,
++            );
++            *pos += 4;
++            Some(value)
++        };
++        let count = usize::try_from(read(&mut pc)?).ok()?;
++        if count == 0 || count > 32 {
++            return None;
++        }
++        let mut int_pos = self.int_stack.len();
++        let mut voice = None;
++        for index in (0..count).rev() {
++            let form = read(&mut pc)?;
++            if form == self.cfg.fm_int {
++                int_pos = int_pos.checked_sub(1)?;
++                if index == 0 {
++                    voice = self.int_stack.get(int_pos).copied();
++                }
++            } else if form != self.cfg.fm_str && form != self.cfg.fm_void {
++                return None;
++            }
++        }
++        let elm = self.int_stack.get(*self.element_points.last()?..int_pos)?;
++        let direct_voice = elm.len() == 1
++            && matches!(
++                elm[0],
++                GLOBAL_KOE
++                    | GLOBAL_EXKOE
++                    | GLOBAL_KOE_PLAY_WAIT
++                    | GLOBAL_KOE_PLAY_WAIT_KEY
++                    | GLOBAL_EXKOE_PLAY_WAIT
++                    | GLOBAL_EXKOE_PLAY_WAIT_KEY
++            );
++        let plays_voice = direct_voice
++            || elm.windows(2).any(|pair| {
++                let form = self.canonical_runtime_form_id(pair[0] as u32) as i32;
++                (form == FM_GLOBAL
++                    && matches!(
++                        pair[1],
++                        GLOBAL_KOE
++                            | GLOBAL_EXKOE
++                            | GLOBAL_KOE_PLAY_WAIT
++                            | GLOBAL_KOE_PLAY_WAIT_KEY
++                            | GLOBAL_EXKOE_PLAY_WAIT
++                            | GLOBAL_EXKOE_PLAY_WAIT_KEY
++                    ))
++                    || (form == FM_MWND
++                        && matches!(
++                            pair[1],
++                            MWND_KOE | MWND_KOE_PLAY_WAIT | MWND_KOE_PLAY_WAIT_KEY
++                        ))
++            });
++        if !plays_voice {
++            return None;
++        }
++        let source =
++            crate::audio::bgm::resolve_koe_source(self.ctx.images.project_dir(), i64::from(voice?))
++                .ok()?;
++        let path = match source {
++            crate::audio::bgm::KoeSource::File(path)
++            | crate::audio::bgm::KoeSource::OvkEntryByNo { path, .. } => path,
++        };
++        Some(path.to_string_lossy().into_owned())
++    }
++
++    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++    pub fn hint_browser_resources(&self) {
++        thread_local! { static LAST_HINT: std::cell::RefCell<Option<(Option<String>, usize, String)>> = const { std::cell::RefCell::new(None) }; }
++        let key = (
++            self.current_scene_name().map(str::to_owned),
++            self.stream.pc,
++            self.ctx.images.current_append_dir().to_owned(),
++        );
++        if LAST_HINT.with(|last| {
++            let mut last = last.borrow_mut();
++            if last.as_ref() == Some(&key) {
++                true
++            } else {
++                *last = Some(key);
++                false
++            }
++        }) {
++            return;
++        }
++        let names = self.stream.resource_string_lookahead(self.cfg.fm_str);
++        let paths = self.browser_resource_paths(&names);
++        crate::browser_resources::prepare(self.current_scene_name(), self.stream.pc, &paths, false);
++    }
++
+     pub fn current_line_no(&self) -> i32 {
+         self.current_line_no
+     }
+@@ -4073,6 +4217,22 @@ impl<'a> SceneVm<'a> {
+         }
+
+         loop {
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            if self.stream.scn.get(self.stream.pc) == Some(&CD_COMMAND) {
++                let names: Vec<_> = self.str_stack.iter().rev().take(16).cloned().collect();
++                let mut paths = self.browser_resource_paths(&names);
++                if let Some(path) = self.browser_command_voice_path() {
++                    paths.push(path);
++                }
++                if crate::browser_resources::prepare(
++                    self.current_scene_name(),
++                    self.stream.pc,
++                    &paths,
++                    true,
++                ) {
++                    return Ok(true);
++                }
++            }
+             let proc_generation_before = self.ctx.proc_generation();
+             let running = match self.step_inner(true) {
+                 Ok(running) => running,

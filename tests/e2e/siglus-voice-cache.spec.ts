@@ -24,7 +24,7 @@ test('OVK bridge reuses the voice pack and returns only the selected segment', a
   await page.route('**/g/voice-cache-check/archive', route => {
     requests++
     expect(route.request().headers().range).toBe('bytes=7-48')
-    return route.fulfill({ status: 206, contentType: 'application/zip', body: archive })
+    return route.fulfill({ status: 206, headers: { 'content-range': 'bytes 7-48/100' }, contentType: 'application/zip', body: archive })
   })
   await page.goto('/g/voice-cache-check')
   await page.waitForFunction(() => (window as any).siglusProbe?.phase === 'running')

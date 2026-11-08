@@ -9,7 +9,7 @@ test('resource worker reads binary ranges, inflates and rejects corrupt bytes', 
   await page.route('**/prefetch-archive?*', route => {
     ranges.push(route.request().headers().range)
     const deflated = route.request().url().includes('deflate')
-    return route.fulfill({ status: 206, contentType: 'application/zip', body: deflated ? Buffer.from([75, 76, 74, 6, 0]) : Buffer.from('abc') })
+    return route.fulfill({ status: 206, headers: { 'content-range': `bytes 7-${deflated ? 11 : 9}/100` }, contentType: 'application/zip', body: deflated ? Buffer.from([75, 76, 74, 6, 0]) : Buffer.from('abc') })
   })
   await page.goto('/siglus-resource-check')
   const results = await page.evaluate(async () => {

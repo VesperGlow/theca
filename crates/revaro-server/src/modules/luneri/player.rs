@@ -78,6 +78,17 @@ async fn player(
     static_response(state, engine_player(&game.engine)?, method, headers).await
 }
 
+// Immutable object identity also covers directory resources replaced in place.
+fn resource_version(file: &File) -> String {
+    revaro_core::keys::sha256_hex(
+        format!(
+            "{}:{}:{}:{}:{}",
+            file.id, file.object_key, file.etag, file.content_hash, file.size
+        )
+        .as_bytes(),
+    )
+}
+
 async fn manifest(
     State(state): State<Arc<AppState>>,
     Path(token): Path<String>,
@@ -90,7 +101,8 @@ async fn manifest(
     Ok(Json(serde_json::json!({
         "engine": game.engine, "entry": game.entry, "name": game.file.name, "key_config": game.key_config,
         "archive": format!("/g/{token}/archive"), "save_space": format!("revaro-{space}"),
-        "cloud_saves": false
+        "cloud_saves": false,
+        "content_version": resource_version(&game.file), "archive_size": game.file.size,
     })))
 }
 
@@ -112,6 +124,7 @@ async fn index(
         "save_space": format!("revaro-{}", revaro_core::keys::sha256_hex(format!("{}:{}", game.file.id, game.file.object_key).as_bytes())),
         "cloud_saves": false,
         "entries": entries,
+        "content_version": resource_version(&game.file), "archive_size": game.file.size,
         "key_config": game.key_config,
     })))
 }
@@ -203,6 +216,9 @@ pub(crate) async fn static_response(
             | "siglus/player.js"
             | "siglus/renderer.js"
             | "siglus/resource-worker.js"
+            | "siglus/resource-cache.js"
+            | "siglus/resource-loader.js"
+            | "siglus/diagnostics.js"
             | "siglus/fflate.js"
             | "siglus/FFLATE-LICENSE.txt"
             | "siglus/ENGINE-LICENSE.txt"
@@ -288,10 +304,21 @@ async fn library_metadata(
     }).await?;
     let space = revaro_core::keys::sha256_hex(format!("{}:{}", f.id, f.object_key).as_bytes());
     let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":crate::modules::luneri::saves::save_space(user, &g.id),"legacy_save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
+    meta["content_version"] = serde_json::Value::String(resource_version(&f));
+    meta["archive_size"] = serde_json::json!(f.size);
     if f.kind == revaro_core::model::FileKind::Directory {
         let files = crate::modules::luneri::catalog::directory_files(s, f.id).await?;
         meta["directory"] = serde_json::Value::Bool(true);
-        meta["entries"]=serde_json::Value::Array(files.into_iter().map(|(path,f)|serde_json::json!({"path":path,"size":f.size,"packed":f.size,"offset":0,"method":0,"crc":null,"url":format!("/api/library/games/{}/resources/{}",g.id,f.id)})).collect());
+        let versions: Vec<_> = files
+            .iter()
+            .map(|(path, file)| (path, resource_version(file)))
+            .collect();
+        meta["content_version"] = serde_json::json!(revaro_core::keys::sha256_hex(
+            serde_json::to_string(&versions)
+                .map_err(|_| ApiError::internal("游戏版本编码失败"))?
+                .as_bytes(),
+        ));
+        meta["entries"]=serde_json::Value::Array(files.into_iter().map(|(path,f)|serde_json::json!({"path":path,"size":f.size,"packed":f.size,"offset":0,"method":0,"crc":null,"total":f.size,"content_version":resource_version(&f),"url":format!("/api/library/games/{}/resources/{}",g.id,f.id)})).collect());
     }
     Ok(meta)
 }
@@ -423,6 +450,27 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         json(response).await
+    }
+
+    #[tokio::test]
+    async fn resource_version_changes_with_bytes_and_survives_renaming() {
+        let state = setup().await;
+        let mut file = state
+            .db
+            .call_api(|c| {
+                crate::modules::files::service::lookup_file(c, "game1")
+                    .map_err(|_| revaro_core::ApiError::internal("test file"))
+            })
+            .await
+            .unwrap();
+        let original = resource_version(&file);
+        file.name = "renamed.zip".to_owned();
+        assert_eq!(resource_version(&file), original);
+        file.etag = "replacement".to_owned();
+        assert_ne!(resource_version(&file), original);
+        let replaced = resource_version(&file);
+        file.object_key = "different-object".to_owned();
+        assert_ne!(resource_version(&file), replaced);
     }
 
     #[tokio::test]
