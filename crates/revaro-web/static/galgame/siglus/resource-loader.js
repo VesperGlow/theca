@@ -1,6 +1,6 @@
 // Optional acceleration beside the synchronous VFS. Nothing here is awaited by
 // startup, script execution, image decoding, or presentation.
-export function createResourceLoader({ files, archiveUrl, cache, retain, perf }) {
+export function createResourceLoader({ files, archiveUrl, cache, retain, perf, io }) {
     const flags = new URLSearchParams(location.search);
     const cacheEnabled = flags.get('cache') !== 'off';
     const prefetchEnabled = flags.get('prefetch') !== 'off';
@@ -11,7 +11,7 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
     let busyUntil = 0, observedBytes = 0, scene, transitionAt;
     globalThis.siglusBackgroundHints = false;
     const key = path => String(path).replaceAll('\\', '/').split('/').filter(p => p && p !== '.').join('/').toLowerCase();
-    const identity = file => JSON.stringify([file.path, file.offset, file.packed, file.size, file.method, file.crc, file.content_version, file.etag]);
+    const identity = file => JSON.stringify([file.path, file.runtime?.sha256, file.offset, file.packed, file.size, file.method, file.crc, file.content_version, file.etag]);
     const task = file => ({ url: new URL(file.url || archiveUrl, location.href).href, offset: file.offset,
         packed: file.packed, size: file.size, method: file.method, crc: file.crc,
         total: file.total, etag: file.etag, identity: identity(file), path: file.path });
@@ -27,12 +27,13 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
         worker?.terminate(); worker = undefined; queue.clear(); observed.clear(); observedBytes = 0;
         log(error);
     }
-    function cancel() {
+    function cancel(except) {
+        io?.cancel(except);
         if (current?.file) worker?.postMessage({ type: 'cancel', id: current.id });
     }
-    function pause() {
+    function pause(except) {
         busyUntil = performance.now() + 1000;
-        cancel(); schedule();
+        cancel(except); schedule();
     }
     function schedule() {
         if (!started || disabled || timer || current || document.hidden || (!queue.size && !observed.size)) return;
@@ -46,6 +47,20 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
     function pump() {
         if (document.hidden || disabled || current) return;
         if (performance.now() < busyUntil) { schedule(); return; }
+        if(io){
+            for(const [path,file] of queue){
+                queue.delete(path);if(cache.has(path)||failures.has(path))continue;
+                current={file};
+                const expectedScene=scene;
+                io.prefetch(file).catch(error=>{
+                    if(error?.name==='AbortError') { if(scene===expectedScene&&!cache.has(path))queue.set(path,file); }
+                    else {failures.add(path);log(error,file);}
+                })
+                    .finally(()=>{current=undefined;busyUntil=Math.max(busyUntil,performance.now()+150);schedule();});
+                return;
+            }
+            return;
+        }
         if (!worker) {
             try {
                 if (!globalThis.Worker) throw Error('Worker unavailable');
@@ -66,7 +81,7 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
                     }
                     schedule();
                 };
-                send({ type: 'configure', game: meta.game_id || meta.save_space, version: meta.content_version,
+                send({ type: 'configure', game: meta.game_id || meta.save_space, version: meta.runtime_version || meta.content_version,
                     cacheEnabled, index: meta.entries }, undefined);
             } catch (error) { disable(error); }
             return;
@@ -106,12 +121,12 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
     };
     for (const type of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(type, pause, { capture: true, passive: true });
     document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); else pause(); });
-    window.addEventListener('pagehide', () => { clearTimeout(timer); worker?.terminate(); }, { once: true });
+    window.addEventListener('pagehide', () => { io?.dispose(); clearTimeout(timer); worker?.terminate(); }, { once: true });
     return {
         configure(value) { meta = value; },
         foreground: pause,
         observed(file, bytes) {
-            if (!workerEnabled || !cacheEnabled || disabled || !eligible(file) || observed.has(file.path)
+            if (io || !workerEnabled || !cacheEnabled || disabled || !eligible(file) || observed.has(file.path)
                 || bytes.length + observedBytes > LIMIT) return;
             observed.set(file.path, { file, bytes }); observedBytes += bytes.length; schedule();
         },

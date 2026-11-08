@@ -2,6 +2,7 @@ import { selectRenderer } from './renderer.js';
 import { createPresentation } from '../upscale/presentation.js';
 import { createDiagnostics } from './diagnostics.js';
 import { createResourceLoader } from './resource-loader.js';
+import { createResourceIO } from './resource-io.js';
 import { SuperResolution } from '../upscale/sr.js';
 
 const error = document.getElementById('error');
@@ -20,7 +21,9 @@ let cacheBytes = 0;
 const perf = createDiagnostics();
 const phase = (stage, start, detail = {}) => perf.record(stage, performance.now() - start, detail);
 const startupAt = performance.now();
-let loader;
+let loader, io;
+const asyncVfs = new URLSearchParams(location.search).get('async') === 'on' && typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+globalThis.siglusAsyncVfs = asyncVfs;
 if (perf.enabled) {
     const render = SuperResolution.prototype.render;
     SuperResolution.prototype.render = function (...args) {
@@ -29,7 +32,11 @@ if (perf.enabled) {
         finally { phase('upscale-render', started, { gpuMs: this.gpuMs || 0 }); }
     };
 }
-function presented() { perf.presented(); loader?.presented(); }
+let storageStarted=false;
+function presented(){
+    perf.presented();loader?.presented();
+    if(!storageStarted&&asyncVfs&&io){storageStarted=true;setTimeout(()=>void io.start(meta),1000);}
+}
 // One current voice archive, independent of the small-resource LRU. Total
 // retained resource bytes stay bounded by 64 MiB + 64 MiB.
 let voicePack;
@@ -129,6 +136,7 @@ for (const type of ['pointerdown', 'keydown']) document.addEventListener(type, r
 const reads = [];
 window.siglusProbe = { reads, voiceReads: [], overlayReads: [], saveWrites: [], phase: 'loading', diagnostics: perf };
 
+globalThis.siglusAsyncFailure = reason => fail(reason);
 function fail(reason) {
     // A Rust panic logs its cause before aborting with a generic WASM trap.
     // Keep that cause visible instead of replacing it with "unreachable".
@@ -220,9 +228,48 @@ function read(path, retain = true) {
         record(siglusProbe.overlayReads, key);
         return overlay.get(key);
     }
-    const file = files.get(key);
+    let file = files.get(key);
     if (!file) throw Error(`Missing game resource: ${path}`);
     loader?.foreground();
+    if (file.direct) {
+        if (!file.packed) return new Uint8Array();
+        const cached = cache.get(file.path);
+        if (cached) {
+            cache.delete(file.path); cache.set(file.path, cached);
+            perf.record('memory-read', 0, { path: file.path, bytes: cached.length, source: 'runtime' });
+            return cached;
+        }
+        const started = performance.now();
+        try {
+            const direct = new XMLHttpRequest();
+            direct.open('GET', file.url, false);
+            if (file.runtime?.object) direct.setRequestHeader('If-Match', `"${file.runtime.object}"`);
+            direct.setRequestHeader('Range', `bytes=${file.offset}-${file.offset + file.packed - 1}`);
+            direct.overrideMimeType('text/plain; charset=x-user-defined');
+            direct.send();
+            if (direct.status !== 206) throw Error(`Runtime resource read failed (${direct.status}): ${path}`);
+            const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(direct.getResponseHeader('Content-Range') || '');
+            if (!range || Number(range[1]) !== file.offset || Number(range[2]) !== file.offset + file.packed - 1
+                || Number(range[3]) !== file.total
+                || (file.runtime?.object && direct.getResponseHeader('ETag') !== `"${file.runtime.object}"`))
+                throw Error(`Invalid runtime Content-Range: ${path}`);
+            const text = direct.responseText, data = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i++) data[i] = text.charCodeAt(i) & 255;
+            if (data.length !== file.packed) throw Error(`Runtime resource size mismatch: ${path}`);
+            const crc = file.crc == null ? null : crc32(data);
+            if (crc != null && crc !== file.crc) throw Error(`Runtime resource CRC mismatch: ${path}`);
+            phase('runtime-resource-read', performance.now() - started, { path: file.path, bytes: data.length });
+            if (retain) cacheResource(file, data);
+            record(reads, { path, source: file.path, bytes: data.length, status: direct.status, sourceType: 'runtime' });
+            loader?.observed(file, data);
+            return data;
+        } catch (error) {
+            console.warn('[Siglus VFS] runtime resource failed; using original resource', { path, error });
+            perf.record('runtime-resource-bypass', 0, { path: file.path, error: String(error) });
+            if (file.fallback) { file = file.fallback; files.set(key, file); }
+            else throw error;
+        }
+    }
     if (voicePack?.path === file.path && voicePack.source === file) return voicePack.bytes;
     if (cache.has(file.path)) {
         const hit = cache.get(file.path);
@@ -296,6 +343,16 @@ globalThis.siglusReadOvkEntry = (path, number) => {
 globalThis.siglusFileExists = path => overlay.has(norm(path)) || files.has(norm(path));
 globalThis.siglusKnownFileCount = () => files.size + overlay.size;
 globalThis.siglusListDir = path => Array.from(children.get(norm(path)) || []);
+globalThis.siglusReadFileAsync = async path => {
+    const key=norm(path);
+    if(overlay.has(key))return overlay.get(key);
+    const file=files.get(key);
+    if(!file)throw Error(`Missing game resource: ${path}`);
+    loader?.foreground(file);
+    try{return await io.read(file);}
+    catch(error){originalConsoleError('[Siglus VFS] async read failed',{path,error});throw error;}
+};
+if(asyncVfs)globalThis.siglusReadOvkEntry=undefined;
 globalThis.siglusReadFile = path => {
     try { return read(path); }
     catch (error) { originalConsoleError('[Siglus VFS] resource read failed', { path, error }); throw error; }
@@ -332,33 +389,9 @@ function openDb() {
     });
 }
 async function loadIndex() {
-    // Start the original authorized request immediately. Optional index storage
-    // races it; a slow/denied Cache API can never delay or replace its failures.
-    const controller = new AbortController();
-    const network = fetch(`${gameBase}/index`, { cache: 'no-store', signal: controller.signal }).then(async response => {
-        if (!response.ok) throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
-        return response.json();
-    });
-    const flags = new URLSearchParams(location.search);
-    if (flags.get('cache') === 'off' || flags.get('worker') === 'off') return network;
-    const cached = (async () => {
-        const response = await fetch(`${gameBase}/manifest`, { cache: 'no-store' });
-        if (!response.ok) return new Promise(() => {});
-        const value = await response.json();
-        if (!value.content_version || value.entries) return new Promise(() => {});
-        await import('./resource-cache.js');
-        const disk = new SiglusResourceCache(value.game_id || value.save_space, value.content_version);
-        const bytes = await disk.get('index-v1');
-        if (!bytes) return new Promise(() => {});
-        const entries = JSON.parse(new TextDecoder().decode(bytes));
-        if (!Array.isArray(entries) || entries.some(file => !file || typeof file.path !== 'string'
-            || ![file.offset, file.packed, file.size].every(Number.isSafeInteger))) return new Promise(() => {});
-        perf.record('index-cache-hit', 0);
-        return { ...value, entries };
-    })().catch(() => new Promise(() => {}));
-    const value = await Promise.race([network, cached]);
-    controller.abort();
-    return value;
+    const response=await fetch(`${gameBase}/index`,{cache:'no-store',signal:AbortSignal.timeout(30000)});
+    if(!response.ok)throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
+    return response.json();
 }
 async function start() {
     try {
@@ -372,7 +405,13 @@ async function start() {
         const indexAt = performance.now();
         meta = await loadIndex();
         phase('resource-index', indexAt);
-        if (!meta.directory && meta.archive_size != null) for (const file of meta.entries) file.total = meta.archive_size;
+        if(new URLSearchParams(location.search).get('runtime')==='off') {
+            meta.entries=meta.entries.flatMap(f=>f.fallback?[f.fallback]:(f.direct?[]:[f]));
+        }
+        if (!meta.directory && meta.archive_size != null) for (const file of meta.entries) {
+            if(!file.runtime)file.total=meta.archive_size;
+            if(file.fallback)file.fallback.total=meta.archive_size;
+        }
         window.LuneriPicture = createPresentation(canvas, meta.game_id || meta.save_space);
         globalThis.__revaroNativeOutput = true;
         globalThis.__revaroPresent = () => {
@@ -393,10 +432,15 @@ async function start() {
                 if (/^g00\/.*\.g01$/i.test(file.path)) index(file.path.slice(0, -1) + '0', file);
             }
         }
-        loader = createResourceLoader({ files, archiveUrl, cache: { has: path => cache.has(path) || voicePack?.path === path },
+        io=createResourceIO({archiveUrl,perf,retain:cacheResource,lookup:file=>{
+            const bytes=cache.get(file.path);
+            if(bytes){cache.delete(file.path);cache.set(file.path,bytes);perf.record('memory-read',0,{path:file.path,bytes:bytes.length});}
+            return bytes;
+        }});
+        loader = createResourceLoader({ files, archiveUrl, io:asyncVfs?io:undefined, cache: { has: path => cache.has(path) || voicePack?.path === path },
             retain: (file, bytes) => cacheResource(file, bytes), perf });
         loader.configure(meta);
-        globalThis.siglusResourceState = () => ({ ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
+        globalThis.siglusResourceState = () => ({ asyncVfs, ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
         await new Promise((resolve, reject) => {

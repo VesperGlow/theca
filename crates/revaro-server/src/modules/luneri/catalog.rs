@@ -50,9 +50,17 @@ fn scan(r: &rusqlite::Row<'_>) -> rusqlite::Result<Game> {
         last_opened: r
             .get::<_, Option<String>>(12)?
             .and_then(|value| revaro_core::Timestamp::parse(&value).ok()),
+        runtime_error: r.get(16)?,
+        runtime_status: r.get(13)?,
+        runtime_completed: r.get::<_, Option<i64>>(14)?.map(|v| v as u64),
+        runtime_total: r.get::<_, Option<i64>>(15)?.map(|v| v as u64),
     })
 }
-const SELECT: &str = "SELECT g.id,g.file_id,g.name,g.engine,g.entry,g.key_config,g.cover IS NOT NULL,g.updated_at,f.name,f.kind='directory',f.deleted_at IS NULL AND f.status='ready',g.short_id,(SELECT last_opened FROM library_state WHERE file_id=g.file_id) FROM games g JOIN files f ON f.id=g.file_id";
+const SELECT: &str = "SELECT g.id,g.file_id,g.name,g.engine,g.entry,g.key_config,g.cover IS NOT NULL,g.updated_at,f.name,f.kind='directory',f.deleted_at IS NULL AND f.status='ready',g.short_id,(SELECT last_opened FROM library_state WHERE file_id=g.file_id),
+(SELECT status FROM game_runtimes WHERE game_id=g.id),
+(SELECT completed FROM game_runtimes WHERE game_id=g.id),
+(SELECT total FROM game_runtimes WHERE game_id=g.id),
+(SELECT error FROM game_runtimes WHERE game_id=g.id) FROM games g JOIN files f ON f.id=g.file_id";
 #[derive(Default, serde::Deserialize)]
 struct ListOptions {
     #[serde(default)]
@@ -151,8 +159,10 @@ async fn source(s: &Arc<AppState>, id: String) -> Result<(File, Vec<String>), Ap
             .into_iter()
             .map(|e| e.path)
             .collect()
+    } else if f.name.to_ascii_lowercase().ends_with(".7z") {
+        super::runtime::seven_names(s, &f).await?
     } else {
-        return Err(ApiError::bad_request("请选择 ZIP 或游戏目录"));
+        return Err(ApiError::bad_request("请选择 ZIP、7z 或游戏目录"));
     };
     Ok((f, names))
 }
@@ -256,7 +266,7 @@ async fn save(
         None
     };
     let key = id.clone();
-    s.db.call_api(move |c| {
+    let result = s.db.call_api(move |c| {
         // Recheck the live source inside the write transaction.
         let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
         let live=crate::modules::files::service::lookup_file(&tx,&input.file_id).map_err(|_|ApiError::not_found("游戏源文件不存在"))?;
@@ -272,7 +282,16 @@ async fn save(
         let result=tx.query_row(&format!("{SELECT} WHERE g.id=?1"),[key],scan).map_err(db)?;
         tx.commit().map_err(db)?;
         Ok(Json(result))
-    }).await
+    }).await?;
+    if result.0.engine == "siglus"
+        && super::runtime::manifest(&s, &id, &file)
+            .await
+            .unwrap_or(None)
+            .is_none()
+    {
+        super::runtime::enqueue(&s, &id).await?;
+    }
+    Ok(result)
 }
 async fn remove(
     State(s): State<Arc<AppState>>,

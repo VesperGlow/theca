@@ -287,6 +287,16 @@ impl MaintenanceRuntime {
         )
         .expect("production maintenance job names are unique");
         self.register(
+            "game-runtime",
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+            true,
+            state_job(state.clone(), |state| async move {
+                crate::modules::luneri::runtime::process_next(&state).await
+            }),
+        )
+        .expect("production maintenance job names are unique");
+        self.register(
             "uploads",
             minute.saturating_mul(15),
             minute.saturating_mul(5),
@@ -790,6 +800,10 @@ async fn referenced_objects(database: &Database) -> Result<References, String> {
                 let (file_id, object_key) = row.map_err(DbError::Query)?;
                 references.book_keys.insert(object_key.clone());
                 add_derived_keys(&mut references.storage_keys, &file_id, &object_key);
+            }
+            let mut q = connection.prepare("SELECT object_key FROM game_runtime_objects")?;
+            for row in q.query_map([], |r| r.get::<_,String>(0))? {
+                references.storage_keys.insert(row?);
             }
             Ok(references)
         })

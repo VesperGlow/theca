@@ -50,6 +50,21 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
             loading.set(false);
         });
     });
+    // Poll only while imported games are being prepared. No player UI is added.
+    Effect::new(move |_| {
+        if games.with(|list| {
+            list.iter()
+                .any(|g| matches!(g.runtime_status.as_deref(), Some("queued" | "processing")))
+        }) {
+            let handle = leptos::leptos_dom::helpers::set_timeout_with_handle(
+                move || revision.update(|r| *r += 1),
+                std::time::Duration::from_secs(3),
+            );
+            if let Ok(handle) = handle {
+                on_cleanup(move || handle.clear());
+            }
+        }
+    });
     let visible = Memo::new(move |_| {
         let q = query.get().trim().to_lowercase();
         games
@@ -130,7 +145,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
     view! {
         <main class="library-main game-library">
             <header class="game-library-heading"><div><span class="game-eyebrow">"你的故事，随时继续"</span><h1>"Galgame"</h1><p>"收藏喜欢的世界，点击封面即刻开始。"</p></div><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>{icons::plus()}"添加游戏"</button></header>
-            <div class="library-toolbar"><div class="library-tabs"><span class="game-total">"全部游戏"<small>{move ||games.get().len()}</small></span></div><span class="game-library-hint">"ZIP · 游戏目录"</span></div>
+            <div class="library-toolbar"><div class="library-tabs"><span class="game-total">"全部游戏"<small>{move ||games.get().len()}</small></span></div><span class="game-library-hint">"ZIP · 7z · 游戏目录"</span></div>
             <Show when=move ||!error.get().is_empty()><div class="library-error" role="alert">{move ||error.get()}<button type="button" on:click=move |_|revision.update(|r|*r+=1)>"重试"</button></div></Show>
             <Show when=move ||selection.enabled.get() && !selection.ids.get().is_empty() fallback=|| ()>
                 <GameSelectionToolbar games=games selection=selection editor=editor resetting=resetting deleting=deleting picture_settings=open_picture_settings.clone() />
@@ -138,10 +153,13 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
             <Show when=move ||loading.get() fallback=move ||view! {
                 <Show when=move ||visible.get().is_empty()><div class="library-empty"><span>{icons::play()}</span><h2>{move ||if query.get().trim().is_empty(){"下一段故事，从这里开始"}else{"没有找到相关游戏"}}</h2><p>{move ||if query.get().trim().is_empty(){"关联文件中的游戏 ZIP 或目录，建立你的游戏收藏。"}else{"试试游戏名称、源文件名或引擎名称。"}}</p><button type="button" class="primary" on:click=move |_|editor.set(Some(None))>"添加游戏"</button></div></Show>
                 <div class="library-grid game-grid" class:selection-mode=move || selection.enabled.get()>
-                    <For each=move ||visible.get() key=|g|(g.id.clone(),g.updated_at.clone()) children=move |game| {
+                    <For each=move ||visible.get() key=|g|(g.id.clone(),g.updated_at.clone(),g.runtime_status.clone(),g.runtime_completed) children=move |game| {
                         let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
                         let engine=revaro_core::luneri::engines::find(&game.engine).map_or(game.engine.as_str(),|adapter|adapter.label).to_owned();
-                        let detail=format!("{} · {}",engine,if !game.available{"源文件不可用"}else if game.directory{"游戏目录"}else{"ZIP"});
+                        let source_kind=if !game.available{"源文件不可用"}else if game.directory{"游戏目录"}else{"封包"};
+                        let runtime_hint=match game.runtime_status.as_deref(){Some("processing")|Some("queued")=>game.runtime_total.map(|total|format!(" · 预处理 {}/{}",game.runtime_completed.unwrap_or(0),total)).unwrap_or_else(||" · 预处理中".to_owned()),Some("failed")=>" · 预处理失败（使用原始路径）".to_owned(),Some("ready")=>" · 运行资源就绪".to_owned(),_=>String::new()};
+                        let detail=format!("{} · {}{}",engine,source_kind,runtime_hint);
+                        let runtime_error=game.runtime_error.clone().unwrap_or_default();
                         let game_id = game.id.clone();
                         let selected_id = game_id.clone();
                         let anchor_game_id = game_id.clone();
@@ -163,6 +181,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                                     <span class="game-start">{icons::play()}"开始游戏"</span>
                                 </FileCard>
                             </a>
+                            <Show when=move ||!runtime_error.is_empty()><p class="form-error">{runtime_error.clone()}</p></Show>
                             </article>}
                             .into_any()
                     } />
@@ -359,6 +378,7 @@ fn GameEditor(
                             .filter(|f| {
                                 f.kind == FileKind::Directory
                                     || f.name.to_ascii_lowercase().ends_with(".zip")
+                                    || f.name.to_ascii_lowercase().ends_with(".7z")
                             })
                             .collect(),
                     );
@@ -474,13 +494,13 @@ fn GameEditor(
             <form on:submit=move |event|{event.prevent_default();save.run(());}>
                 <div class="game-editor-content">
                     <label>"游戏名称"<input aria-label="游戏名称" required maxlength="80" disabled=move ||busy.get() prop:value=move ||name.get() on:input=move |e|name.set(event_target_value(&e)) /></label>
-                    <div class="game-source-heading"><strong>"游戏源文件"</strong><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|picker.update(|v|*v=!*v)>"选择 ZIP / 目录"</button></div>
+                    <div class="game-source-heading"><strong>"游戏源文件"</strong><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|picker.update(|v|*v=!*v)>"选择 ZIP / 7z / 目录"</button></div>
                     <p class="game-source-name">{move ||if source_name.get().is_empty(){"从现有文件中选择，无需再次上传。".to_owned()}else{source_name.get()}}</p>
                     <Show when=move ||picker.get()><div class="game-source-picker"><div class="game-source-path"><button type="button" disabled=move ||trail.get().is_empty() ||inspecting.get() on:click=move |_|{let mut path=trail.get_untracked();path.pop();folder.set(path.last().map(|(id,_)|id.clone()).unwrap_or_else(||revaro_core::ids::ROOT_ID.to_owned()));trail.set(path);}>{icons::arrow_left()}"上一级"</button><span>{move ||format!("文件 / {}",trail.get().iter().map(|(_,n)|n.as_str()).collect::<Vec<_>>().join(" / "))}</span></div>
                         <Show when=move ||!trail.get().is_empty()><button class="secondary game-select-directory" type="button" disabled=move ||inspecting.get() on:click=move |_|select.run(folder.get_untracked())>"关联当前游戏目录"</button></Show>
                         <Show when=move ||folder_loading.get()><p>"正在读取文件…"</p></Show>
-                        <For each=move ||files.get() key=|f|f.id.clone() children=move |file| {let directory=file.kind==FileKind::Directory;view!{<button class="game-source-file" type="button" disabled=move ||inspecting.get() on:click=move |_|{if directory {trail.update(|p|p.push((file.id.clone(),file.name.clone())));folder.set(file.id.clone());}else{select.run(file.id.clone());}}>{if directory{icons::folder().into_any()}else{icons::book_open().into_any()}}<span>{file.name.clone()}</span><small>{if directory{"打开目录"}else{"关联 ZIP"}}</small></button>}} />
-                        <Show when=move ||!folder_loading.get() && files.get().is_empty()><p>"此目录中没有 ZIP 或子目录。"</p></Show>
+                        <For each=move ||files.get() key=|f|f.id.clone() children=move |file| {let directory=file.kind==FileKind::Directory;view!{<button class="game-source-file" type="button" disabled=move ||inspecting.get() on:click=move |_|{if directory {trail.update(|p|p.push((file.id.clone(),file.name.clone())));folder.set(file.id.clone());}else{select.run(file.id.clone());}}>{if directory{icons::folder().into_any()}else{icons::book_open().into_any()}}<span>{file.name.clone()}</span><small>{if directory{"打开目录"}else{"关联封包"}}</small></button>}} />
+                        <Show when=move ||!folder_loading.get() && files.get().is_empty()><p>"此目录中没有 ZIP、7z 或子目录。"</p></Show>
                     </div></Show>
                     <Show when=move ||inspecting.get()><p class="game-source-name" role="status">"正在识别游戏入口…"</p></Show>
                     <div class="game-engine-fields"><label>"游戏引擎"<select aria-label="游戏引擎" disabled=move ||busy.get() prop:value=move ||engine.get() on:change=move |e|{engine.set(event_target_value(&e));let first=entries.get_untracked().into_iter().find(|p|revaro_core::luneri::engines::find(&engine.get_untracked()).is_some_and(|adapter|adapter.accepts(p))).unwrap_or_default();entry.set(first);} ><For each=||revaro_core::luneri::engines::ENGINES.iter().copied() key=|adapter|adapter.id children=|adapter|view!{<option value=adapter.id>{adapter.label}</option>} /></select></label><label>"启动入口"<select aria-label="启动入口" required disabled=move ||busy.get() prop:value=move ||entry.get() on:change=move |e|entry.set(event_target_value(&e))><option value="">"选择游戏入口"</option><For each=move || { entries.get().into_iter().filter(|p|revaro_core::luneri::engines::find(&engine.get()).is_some_and(|adapter|adapter.accepts(p))).collect::<Vec<_>>() } key=|p|p.clone() children=move |p|{let selected=p.clone();view!{<option value=p.clone() selected=move ||entry.get()==selected>{p.clone()}</option>}} /></select></label></div>

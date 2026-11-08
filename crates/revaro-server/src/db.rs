@@ -182,6 +182,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "026_game_save_resets.sql",
         sql: include_str!("../migrations/026_game_save_resets.sql"),
     },
+    Migration {
+        version: 27,
+        name: "027_game_runtime.sql",
+        sql: include_str!("../migrations/027_game_runtime.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.

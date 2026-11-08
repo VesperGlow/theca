@@ -2980,6 +2980,15 @@ function __wbg_get_imports() {
             takeObject(arg0);
         },
     };
+    if (globalThis.siglusAsyncVfs) {
+        for (const name of Object.keys(import0)) if (name.startsWith('__wbg_siglusReadFile_')) {
+            import0[name] = new WebAssembly.Suspending(async (ptr,len) => {
+                const path = getStringFromWasm0(ptr,len);
+                try { return addHeapObject(await globalThis.siglusReadFileAsync(path)); }
+                catch (error) {globalThis.siglusAsyncFailure?.(error); throw error;}
+            });
+        }
+    }
     return {
         __proto__: null,
         "./game_launcher_bg.js": import0,
@@ -3312,6 +3321,7 @@ function isLikeNone(x) {
 }
 
 function makeClosure(arg0, arg1, dtor, f) {
+    if (globalThis.siglusAsyncVfs) return makeSiglusAsyncClosure(arg0,arg1,dtor,siglusAsyncAdapters.get(f));
     const state = { a: arg0, b: arg1, cnt: 1, dtor };
     const real = (...args) => {
 
@@ -3337,6 +3347,7 @@ function makeClosure(arg0, arg1, dtor, f) {
 }
 
 function makeMutClosure(arg0, arg1, dtor, f) {
+    if (globalThis.siglusAsyncVfs) return makeSiglusAsyncClosure(arg0,arg1,dtor,siglusAsyncAdapters.get(f));
     const state = { a: arg0, b: arg1, cnt: 1, dtor };
     const real = (...args) => {
 
@@ -3551,3 +3562,113 @@ async function __wbg_init(module_or_path) {
 }
 
 export { initSync, __wbg_init as default };
+
+// Revaro JSPI boundary
+async function __wasm_bindgen_func_elem_12228_async(arg0, arg1) {
+    await siglusPromising("__wasm_bindgen_func_elem_12228")(arg0, arg1);
+}
+async function __wasm_bindgen_func_elem_12224_async(arg0, arg1) {
+    await siglusPromising("__wasm_bindgen_func_elem_12224")(arg0, arg1);
+}
+async function __wasm_bindgen_func_elem_15487_async(arg0, arg1) {
+    await siglusPromising("__wasm_bindgen_func_elem_15487")(arg0, arg1);
+}
+async function __wasm_bindgen_func_elem_8065_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_8065")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_8065_1_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_8065_1")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_4_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_4")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_5_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_5")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_6_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_6")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_7_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_7")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_8_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_8")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_9_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_9")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12226_10_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12226_10")(arg0, arg1, addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12225_async(arg0, arg1, arg2) {
+    await siglusPromising("__wasm_bindgen_func_elem_12225")(arg0, arg1, isLikeNone(arg2) ? 0 : addHeapObject(arg2));
+}
+async function __wasm_bindgen_func_elem_12227_async(arg0, arg1, arg2, arg3) {
+    await siglusPromising("__wasm_bindgen_func_elem_12227")(arg0, arg1, addHeapObject(arg2), addHeapObject(arg3));
+}
+async function __wasm_bindgen_func_elem_12362_async(arg0, arg1, arg2) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        await siglusPromising("__wasm_bindgen_func_elem_12362")(retptr, arg0, arg1, addHeapObject(arg2));
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        if (r1) {
+            throw takeObject(r0);
+        }
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+const siglusAsyncAdapters = new Map([
+[__wasm_bindgen_func_elem_12228,__wasm_bindgen_func_elem_12228_async],
+[__wasm_bindgen_func_elem_12224,__wasm_bindgen_func_elem_12224_async],
+[__wasm_bindgen_func_elem_15487,__wasm_bindgen_func_elem_15487_async],
+[__wasm_bindgen_func_elem_8065,__wasm_bindgen_func_elem_8065_async],
+[__wasm_bindgen_func_elem_8065_1,__wasm_bindgen_func_elem_8065_1_async],
+[__wasm_bindgen_func_elem_12226,__wasm_bindgen_func_elem_12226_async],
+[__wasm_bindgen_func_elem_12226_4,__wasm_bindgen_func_elem_12226_4_async],
+[__wasm_bindgen_func_elem_12226_5,__wasm_bindgen_func_elem_12226_5_async],
+[__wasm_bindgen_func_elem_12226_6,__wasm_bindgen_func_elem_12226_6_async],
+[__wasm_bindgen_func_elem_12226_7,__wasm_bindgen_func_elem_12226_7_async],
+[__wasm_bindgen_func_elem_12226_8,__wasm_bindgen_func_elem_12226_8_async],
+[__wasm_bindgen_func_elem_12226_9,__wasm_bindgen_func_elem_12226_9_async],
+[__wasm_bindgen_func_elem_12226_10,__wasm_bindgen_func_elem_12226_10_async],
+[__wasm_bindgen_func_elem_12225,__wasm_bindgen_func_elem_12225_async],
+[__wasm_bindgen_func_elem_12227,__wasm_bindgen_func_elem_12227_async],
+[__wasm_bindgen_func_elem_12362,__wasm_bindgen_func_elem_12362_async]
+]);
+const siglusPromisingExports = new Map();
+function siglusPromising(name) {
+    if (!siglusPromisingExports.has(name)) siglusPromisingExports.set(name, WebAssembly.promising(wasm[name]));
+    return siglusPromisingExports.get(name);
+}
+// Do not re-enter the engine, its mutable closures or wasm-bindgen return
+// areas while a stack is suspended. Hold every closure reference until its
+// queued invocation completes, including callbacks delivered during a fetch.
+let siglusCallbackTail = Promise.resolve();
+function makeSiglusAsyncClosure(a,b,dtor,f) {
+    if (!f) throw Error('Missing async callback adapter');
+    const state={a,b,cnt:1,dtor};
+    const real=(...args)=>{
+        state.cnt++;
+        const next=siglusCallbackTail.then(async()=>{
+            try {return await f(state.a,state.b,...args);}
+            finally {real._wbg_cb_unref();}
+        });
+        siglusCallbackTail=next.catch(error=>{
+            console.error('[Siglus async boundary] callback failed',error);
+            globalThis.siglusAsyncFailure?.(error);
+        });
+        return next;
+    };
+    real._wbg_cb_unref=()=>{
+        if (--state.cnt===0) {
+            state.dtor(state.a,state.b);state.a=0;CLOSURE_DTORS.unregister(state);
+        }
+    };
+    CLOSURE_DTORS.register(real,state,state);
+    return real;
+}

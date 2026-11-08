@@ -190,6 +190,7 @@ impl Default for ReaderRuntime {
 /// Everything a handler can reach.
 #[derive(Debug)]
 pub struct AppState {
+    pub(crate) game_runtime: crate::modules::luneri::runtime::Runtime,
     /// Response budgets with reserved capacity for interactive readers.
     pub delivery: crate::delivery::DeliveryRuntime,
     /// Process configuration.
@@ -223,6 +224,10 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub async fn close_game_runtime(&self) {
+        self.game_runtime.close().await;
+    }
+
     /// Build the state for a running server.
     #[must_use]
     pub fn new(
@@ -267,6 +272,7 @@ impl AppState {
         let maintenance = crate::maintenance::MaintenanceRuntime::new();
         let uploads = UploadRuntime::with_concurrency(config.upload_concurrency);
         let state = Arc::new(Self {
+            game_runtime: Default::default(),
             delivery: crate::delivery::DeliveryRuntime::default(),
             config,
             memory,

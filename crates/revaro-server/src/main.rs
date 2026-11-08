@@ -161,6 +161,7 @@ async fn main() -> ExitCode {
             .with_graceful_shutdown(shutdown_signal())
             .await
     };
+    state.close_game_runtime().await;
     state.maintenance.close().await;
     state.cache.close().await;
     match result {

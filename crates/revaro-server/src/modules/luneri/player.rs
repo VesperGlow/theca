@@ -218,6 +218,7 @@ pub(crate) async fn static_response(
             | "siglus/resource-worker.js"
             | "siglus/resource-cache.js"
             | "siglus/resource-loader.js"
+            | "siglus/resource-io.js"
             | "siglus/diagnostics.js"
             | "siglus/fflate.js"
             | "siglus/FFLATE-LICENSE.txt"
@@ -269,6 +270,7 @@ fn private_routes() -> Router<Arc<AppState>> {
         .route("/p/{id}/manifest", get(library_manifest))
         .route("/p/{id}/index", get(library_index))
         .route("/p/{id}/archive", get(library_archive))
+        .route("/p/{id}/runtime/{object}", get(library_runtime_object))
         .route(
             "/p/{id}/{*unknown}",
             get(|| async { ApiError::not_found("game endpoint not found") }),
@@ -335,14 +337,94 @@ async fn library_index(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut meta = library_metadata(&s, id.clone(), &user).await?;
+    let (game, file) = super::catalog::lookup_short(&s, id.clone()).await?;
+    let prepared = match super::runtime::manifest(&s, &game.id, &file).await {
+        Ok(value) => value,
+        Err(error) => {
+            tracing::warn!(%error,game_id=%game.id,"runtime manifest bypassed");
+            None
+        }
+    };
     if meta.get("entries").is_none() {
-        let (_, file) = crate::modules::luneri::catalog::lookup_short(&s, id).await?;
-        meta["entries"] =
-            serde_json::to_value(crate::modules::luneri::entries::archive_index(&s, &file).await?)
+        if file.name.to_ascii_lowercase().ends_with(".7z") {
+            if prepared.is_none() {
+                return Err(ApiError::conflict(
+                    "7z 游戏尚在预处理中，请在游戏库查看进度",
+                ));
+            }
+            meta["directory"] = serde_json::json!(true);
+            meta["entries"] = serde_json::json!([]);
+        } else {
+            meta["entries"] = serde_json::to_value(super::entries::archive_index(&s, &file).await?)
                 .map_err(|_| ApiError::internal("游戏索引编码失败"))?;
+        }
+    }
+    if let Some(prepared) = prepared {
+        meta["runtime_version"] = serde_json::json!(prepared.version);
+        let entries = meta["entries"].as_array_mut().unwrap();
+        for resource in prepared.resources {
+            let derived = serde_json::json!({"url":format!("/p/{id}/runtime/{}",resource.object),"offset":resource.offset,"total":resource.total,"size":resource.size,"sha256":resource.sha256,"object":resource.object});
+            if let Some(entry) = entries
+                .iter_mut()
+                .find(|entry| entry["path"].as_str() == Some(&resource.path))
+            {
+                let fallback = entry.clone();
+                entry["fallback"] = fallback;
+                entry["runtime"] = derived.clone();
+                entry["url"] = derived["url"].clone();
+                entry["etag"] = serde_json::json!(format!("\"{}\"", resource.object));
+                entry["offset"] = serde_json::json!(resource.offset);
+                entry["packed"] = serde_json::json!(resource.size);
+                entry["size"] = serde_json::json!(resource.size);
+                entry["total"] = serde_json::json!(resource.total);
+                entry["method"] = serde_json::json!(0);
+                entry["crc"] = serde_json::json!(resource.crc);
+                entry["direct"] = serde_json::json!(true);
+            } else {
+                entries.push(serde_json::json!({"path":resource.path,"size":resource.size,"packed":resource.size,"offset":resource.offset,"method":0,"crc":resource.crc,"total":resource.total,"etag":format!("\"{}\"", resource.object),"url":derived["url"],"direct":true,"runtime":derived}));
+            }
+        }
     }
     Ok(Json(meta))
 }
+async fn library_runtime_object(
+    State(s): State<Arc<AppState>>,
+    _u: crate::auth::AuthUser,
+    Path((id, object)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if object.len() != 64
+        || !object
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    {
+        return Err(ApiError::not_found("游戏运行资源不存在"));
+    }
+    let (game, _) = super::catalog::lookup_short(&s, id).await?;
+    let key = format!(
+        "galgame-runtime-v1/{}/{object}",
+        revaro_core::keys::sha256_hex(game.id.as_bytes())
+    );
+    let query_key = key.clone();
+    let exists=s.db.call_api(move |c|c.query_row("SELECT EXISTS(SELECT 1 FROM game_runtime_objects WHERE game_id=?1 AND object_key=?2)",rusqlite::params![game.id,query_key],|r|r.get::<_,bool>(0)).map_err(|_|ApiError::internal("游戏运行资源查询失败"))).await?;
+    if !exists {
+        return Err(ApiError::not_found("游戏运行资源不存在"));
+    }
+    let object_file = s.store.open_object(&key).await.map_err(|error| {
+        tracing::error!(%error,%key,"runtime object read failed");
+        ApiError::not_found("游戏运行资源不可用，回退原始资源")
+    })?;
+    crate::transfer::serve_reader(
+        Box::new(object_file.file),
+        object_file.size as u64,
+        &object,
+        "application/octet-stream",
+        "inline",
+        headers,
+    )
+    .await
+}
+
 async fn library_archive(
     State(s): State<Arc<AppState>>,
     _u: crate::auth::AuthUser,

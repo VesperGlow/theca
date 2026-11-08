@@ -38,6 +38,7 @@ CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGE
   CARGO_BUILD_JOBS=2 cargo +1.98.0 build --locked --release -p game_launcher --target wasm32-unknown-unknown
 "$siglus_bindgen" target/wasm32-unknown-unknown/release/game_launcher.wasm --target web --out-dir "$siglus_output_dir"
 python3 "$siglus_script_dir/adapt-glue.py" "$siglus_output_dir/game_launcher.js" > "$siglus_output_dir/glue-adaptation.json"
+python3 "$siglus_script_dir/adapt-async-glue.py" "$siglus_output_dir/game_launcher.js"
 cp LICENSE-MPL-2.0 "$siglus_output_dir/ENGINE-LICENSE.txt"
 cp vendor/cpal/LICENSE "$siglus_output_dir/CPAL-LICENSE.txt"
 cp "$siglus_script_dir/fonts/OFL.txt" "$siglus_output_dir/CJK-FONT-LICENSE.txt"
