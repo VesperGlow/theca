@@ -18,16 +18,9 @@ const startupPins = new Set();
 const cacheLimit = 64 * 1024 * 1024;
 let cacheBytes = 0;
 const perf = createDiagnostics();
-const phase = (name, start, detail = {}) => perf.record(name, performance.now() - start, detail);
-let loader;
-let resourceCache;
+const phase = (stage, start, detail = {}) => perf.record(stage, performance.now() - start, detail);
 const startupAt = performance.now();
-// Keep the first frame on the validated synchronous path. A speculative
-// decoded album or early GPU upload must not be able to replace the initial
-// frame with a black canvas on stricter browsers; background work is reused
-// after a real frame reaches the display pipeline.
-globalThis.siglusAllowDecodedImages = false;
-globalThis.siglusAllowTextureWarmup = false;
+let loader;
 if (perf.enabled) {
     const render = SuperResolution.prototype.render;
     SuperResolution.prototype.render = function (...args) {
@@ -36,15 +29,7 @@ if (perf.enabled) {
         finally { phase('upscale-render', started, { gpuMs: this.gpuMs || 0 }); }
     };
 }
-function presented() {
-    perf.presented();
-    if (!globalThis.siglusAllowDecodedImages) {
-        globalThis.siglusAllowDecodedImages = true;
-        globalThis.siglusAllowTextureWarmup = true;
-        console.info('[Siglus resources] first frame presented; enabling decoded-image reuse and texture warmup');
-    }
-    loader?.presented();
-}
+function presented() { perf.presented(); loader?.presented(); }
 // One current voice archive, independent of the small-resource LRU. Total
 // retained resource bytes stay bounded by 64 MiB + 64 MiB.
 let voicePack;
@@ -148,6 +133,7 @@ function fail(reason) {
     // A Rust panic logs its cause before aborting with a generic WASM trap.
     // Keep that cause visible instead of replacing it with "unreachable".
     if (failed && /^(?:RuntimeError: )?unreachable$/i.test(reason?.message || String(reason))) return;
+    originalConsoleError('[Siglus player] foreground load/render failed', reason);
     failed = true;
     loading.hidden = true;
     audioHint.hidden = true;
@@ -169,7 +155,7 @@ console.error = (...args) => {
 };
 function isClosedAudioError(reason) {
     const message = reason?.message || String(reason);
-    return /^(?:AudioContext is closed\.?|Cannot (?:close|resume|suspend) a closed AudioContext\.?)$/i.test(message);
+    return /^(?:AudioContext is closed\.?|AudioContext closed before a pending resume\(\) could complete\.?|Cannot (?:close|resume|suspend) a closed AudioContext\.?)$/i.test(message);
 }
 function reportBrowserError(event, reason) {
     // A retired CPAL probe can report its disposal after another stream is
@@ -228,26 +214,6 @@ function cacheResource(file, data) {
     cache.set(file.path, data);
     cacheBytes += data.length;
 }
-async function warmStartupResources() {
-    const candidates = new Map();
-    for (const path of ['Gameexe.dat', 'Gameexe.ini', 'Scene.pck', 'Select.ini']) {
-        const file = files.get(norm(path));
-        if (file) candidates.set(file.path, file);
-    }
-    for (const file of files.values()) {
-        if (/(^|\/)(font[^/]*\.(?:otf|ttf|ttc))$/i.test(file.path)) candidates.set(file.path, file);
-    }
-    const started = performance.now();
-    let budget = 48 * 1024 * 1024;
-    await loader.startup([...candidates.values()].filter(file => {
-        if (file.size > budget) return false;
-        budget -= file.size; return true;
-    }));
-    for (const file of candidates.values()) {
-        if (/\.(?:otf|ttf|ttc)$/i.test(file.path) && cache.has(file.path)) startupPins.add(file.path);
-    }
-    phase('startup-resources', started);
-}
 function read(path, retain = true) {
     const key = norm(path);
     if (overlay.has(key)) {
@@ -256,6 +222,7 @@ function read(path, retain = true) {
     }
     const file = files.get(key);
     if (!file) throw Error(`Missing game resource: ${path}`);
+    loader?.foreground();
     if (voicePack?.path === file.path && voicePack.source === file) return voicePack.bytes;
     if (cache.has(file.path)) {
         const hit = cache.get(file.path);
@@ -295,7 +262,9 @@ function read(path, retain = true) {
     phase('zip-inflate-main', started, { path: file.path });
     if (data.length !== file.size || (file.crc != null && crc32(data) !== file.crc)) throw Error(`Resource size/CRC mismatch: ${path}`);
     if (retain) cacheResource(file, data);
+    if (/(^|\/)font[^/]*\.(?:otf|ttf|ttc)$/i.test(file.path) && cache.has(file.path)) startupPins.add(file.path);
     record(reads, { path, source: file.path, bytes: packed.length, status: xhr.status });
+    loader?.observed(file, data);
     return data;
 }
 globalThis.siglusReadOvkEntry = (path, number) => {
@@ -327,7 +296,10 @@ globalThis.siglusReadOvkEntry = (path, number) => {
 globalThis.siglusFileExists = path => overlay.has(norm(path)) || files.has(norm(path));
 globalThis.siglusKnownFileCount = () => files.size + overlay.size;
 globalThis.siglusListDir = path => Array.from(children.get(norm(path)) || []);
-globalThis.siglusReadFile = read;
+globalThis.siglusReadFile = path => {
+    try { return read(path); }
+    catch (error) { originalConsoleError('[Siglus VFS] resource read failed', { path, error }); throw error; }
+};
 globalThis.gameFsWrite = (path, bytes) => {
     if (cloudSaves && !cloudSaves.isCurrent()) return;
     const key = norm(path), value = new Uint8Array(bytes);
@@ -360,38 +332,33 @@ function openDb() {
     });
 }
 async function loadIndex() {
-    const started = performance.now();
-    const response = await fetch(`${gameBase}/manifest`, { cache: 'no-store' });
-    // Older local harnesses expose /index only. Authorization failures never use a stale index.
-    if (response.status === 404) {
-        const legacy = await fetch(`${gameBase}/index`, { cache: 'no-store' });
-        if (!legacy.ok) throw Error(`无法读取游戏目录（HTTP ${legacy.status}）`);
-        const value = await legacy.json(); phase('resource-index', started, { hit: false }); return value;
-    }
-    if (!response.ok) throw Error(`无法读取游戏信息（HTTP ${response.status}）`);
-    const value = await response.json();
-    if (!value.content_version) {
-        const index = await fetch(`${gameBase}/index`, { cache: 'no-store' });
-        if (!index.ok) throw Error(`无法读取游戏目录（HTTP ${index.status}）`);
-        return index.json();
-    }
-    resourceCache = new SiglusResourceCache(value.game_id || value.save_space, value.content_version);
-    if (value.entries) { phase('resource-index', started, { hit: false, directory: true }); return value; }
-    const cached = await resourceCache.get('index-v1');
-    if (cached) {
-        try {
-            const entries = JSON.parse(new TextDecoder().decode(cached));
-            if (!Array.isArray(entries) || entries.some(file => !file || typeof file.path !== 'string' || ![file.offset, file.packed, file.size].every(Number.isSafeInteger))) throw Error('Invalid cached index');
-            phase('resource-index', started, { hit: true }); return { ...value, entries };
-        } catch (_) { await resourceCache.remove('index-v1'); }
-    }
-    const index = await fetch(`${gameBase}/index`, { cache: 'no-store' });
-    if (!index.ok) throw Error(`无法读取游戏目录（HTTP ${index.status}）`);
-    const full = await index.json();
-    if (full.content_version !== value.content_version) throw Error('游戏资源已更新，请刷新页面');
-    await resourceCache.put('index-v1', new TextEncoder().encode(JSON.stringify(full.entries)));
-    phase('resource-index', started, { hit: false });
-    return { ...value, entries: full.entries };
+    // Start the original authorized request immediately. Optional index storage
+    // races it; a slow/denied Cache API can never delay or replace its failures.
+    const controller = new AbortController();
+    const network = fetch(`${gameBase}/index`, { cache: 'no-store', signal: controller.signal }).then(async response => {
+        if (!response.ok) throw Error(`无法读取游戏目录（HTTP ${response.status}）`);
+        return response.json();
+    });
+    const flags = new URLSearchParams(location.search);
+    if (flags.get('cache') === 'off' || flags.get('worker') === 'off') return network;
+    const cached = (async () => {
+        const response = await fetch(`${gameBase}/manifest`, { cache: 'no-store' });
+        if (!response.ok) return new Promise(() => {});
+        const value = await response.json();
+        if (!value.content_version || value.entries) return new Promise(() => {});
+        await import('./resource-cache.js');
+        const disk = new SiglusResourceCache(value.game_id || value.save_space, value.content_version);
+        const bytes = await disk.get('index-v1');
+        if (!bytes) return new Promise(() => {});
+        const entries = JSON.parse(new TextDecoder().decode(bytes));
+        if (!Array.isArray(entries) || entries.some(file => !file || typeof file.path !== 'string'
+            || ![file.offset, file.packed, file.size].every(Number.isSafeInteger))) return new Promise(() => {});
+        perf.record('index-cache-hit', 0);
+        return { ...value, entries };
+    })().catch(() => new Promise(() => {}));
+    const value = await Promise.race([network, cached]);
+    controller.abort();
+    return value;
 }
 async function start() {
     try {
@@ -402,10 +369,10 @@ async function start() {
             canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
             canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
         }
+        const indexAt = performance.now();
         meta = await loadIndex();
-        if (!meta.directory && meta.archive_size != null) {
-            for (const file of meta.entries) file.total = meta.archive_size;
-        }
+        phase('resource-index', indexAt);
+        if (!meta.directory && meta.archive_size != null) for (const file of meta.entries) file.total = meta.archive_size;
         window.LuneriPicture = createPresentation(canvas, meta.game_id || meta.save_space);
         globalThis.__revaroNativeOutput = true;
         globalThis.__revaroPresent = () => {
@@ -426,14 +393,10 @@ async function start() {
                 if (/^g00\/.*\.g01$/i.test(file.path)) index(file.path.slice(0, -1) + '0', file);
             }
         }
-        loader = createResourceLoader({ files, archiveUrl, cache: { has: path => cache.has(path) || voicePack?.path === path }, retain: (file, bytes) => {
-            if (/\.ovk$/i.test(file.path) && bytes.length <= voicePackLimit) voicePack = { path: file.path, source: file, bytes };
-            else cacheResource(file, bytes);
-            record(reads, { path: file.path, source: file.path, bytes: file.packed, status: 206, prefetch: true });
-        }, perf });
-        await loader.configure(meta);
+        loader = createResourceLoader({ files, archiveUrl, cache: { has: path => cache.has(path) || voicePack?.path === path },
+            retain: (file, bytes) => cacheResource(file, bytes), perf });
+        loader.configure(meta);
         globalThis.siglusResourceState = () => ({ ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
-        await warmStartupResources();
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
         await new Promise((resolve, reject) => {
@@ -485,14 +448,9 @@ async function start() {
             overlay.set('key.toml', new TextEncoder().encode(meta.key_config));
             indexChildren('key.toml');
         }
-        const { default: init, start_siglus_from_directory, siglus_wasm_config_resources } = await import('/galgame/siglus/pkg/game_launcher.js');
+        const { default: init, start_siglus_from_directory } = await import('/galgame/siglus/pkg/game_launcher.js');
         const wasmAt = performance.now();
         await init(); phase('wasm-init', wasmAt);
-        if (siglus_wasm_config_resources) {
-            const configAt = performance.now();
-            await loader.configureReferences(JSON.parse(siglus_wasm_config_resources()));
-            phase('configured-resources', configAt);
-        }
         canvas.focus();
         await start_siglus_from_directory('siglus-canvas', JSON.stringify(
             Array.from(files, ([path, file]) => ({ path, size: file.size, lastModified: 0 })),

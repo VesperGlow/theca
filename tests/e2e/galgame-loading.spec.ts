@@ -86,7 +86,7 @@ test('Siglus prefetches a script-referenced image off-thread and serves it witho
   })
   await page.route('**/galgame/siglus/pkg/game_launcher.js', route => route.fulfill({ contentType: 'text/javascript', body: `
     export default async function init() {}
-    export function start_siglus_from_directory() { globalThis.siglusReadFile('g00/a.g00'); globalThis.siglusPrefetchResources(JSON.stringify({scene:'test',paths:['g00/b.g00'],urgent:false})); }
+    export function start_siglus_from_directory() { globalThis.siglusReadFile('g00/a.g00'); globalThis.__revaroPresent(); globalThis.siglusPrefetchResources(JSON.stringify({scene:'test',paths:['g00/b.g00'],urgent:false})); }
   ` }))
   await page.goto('/g/read-ahead')
   await expect.poll(() => page.evaluate(() => (window as any).__prefetched)).toBe(true)

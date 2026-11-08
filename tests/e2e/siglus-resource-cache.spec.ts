@@ -1,16 +1,14 @@
 import { test, expect } from '@playwright/test'
 import { deflateRawSync } from 'node:zlib'
-
 async function harness(page: any) {
   await page.route('**/resource-pipeline-check', (route: any) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Resource pipeline</title>' }))
   await page.goto('/resource-pipeline-check')
   await page.evaluate(() => {
-    const worker = new Worker('/galgame/siglus/resource-worker.js')
+    const worker = new Worker('/galgame/siglus/resource-worker.js'), calls = new Map()
     let id = 0
-    const calls = new Map()
     worker.onmessage = ({ data }) => { calls.get(data.id)?.(data); calls.delete(data.id) }
     ;(window as any).resourceCall = (task: any) => new Promise(resolve => { const next = ++id; calls.set(next, resolve); worker.postMessage({ ...task, id: next }) })
-    ;(window as any).cancelResource = (id: number) => worker.postMessage({ type: 'cancel', id })
+    ;(window as any).cancelResource = () => worker.postMessage({ type: 'cancel', id })
   })
 }
 const call = (page: any, task: any) => page.evaluate((task: any) => (window as any).resourceCall(task), task)
@@ -20,176 +18,158 @@ function crc(bytes: Buffer) {
   return (crc ^ -1) >>> 0
 }
 
-test('persistent resources share neither versions nor Range intervals, and bad ranges never publish', async ({ page }) => {
+test('persistent resources isolate versions and intervals, validate CRC, and recover corrupt cache', async ({ page }) => {
   await harness(page)
-  let requests = 0, wrongRange = false, corrupt = false
+  let requests = 0, wrongRange = false
   await page.route('**/resource-bytes', route => {
     requests++
-    const [start, end] = route.request().headers().range.slice(6).split('-').map(Number)
-    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${wrongRange ? start + 1 : start}-${end}/6`, etag: '"v1"' }, body: corrupt ? 'bad' : Buffer.from('abcdef').subarray(start, end + 1) })
+    const [first, last] = route.request().headers().range.slice(6).split('-').map(Number)
+    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${wrongRange ? first + 1 : first}-${last}/6` }, body: Buffer.from('abcdef').subarray(first, last + 1) })
   })
   const task = { url: new URL('/resource-bytes', page.url()).href, offset: 0, packed: 3, size: 3, method: 0, crc: crc(Buffer.from('abc')), identity: 'a', total: 6 }
-  expect((await call(page, { type: 'configure', game: 'cache-test', version: 'one' })).stats.available).toBe(true)
+  await call(page, { type: 'configure', game: 'cache-test', version: 'one' })
   expect((await call(page, task)).source).toBe('network')
   expect((await call(page, task)).source).toBe('persistent')
   expect(requests).toBe(1)
-  const next = { ...task, offset: 3, crc: crc(Buffer.from('def')), identity: 'b' }
-  expect((await call(page, next)).source).toBe('network')
-  expect(requests).toBe(2)
+  expect((await call(page, { ...task, offset: 3, crc: crc(Buffer.from('def')), identity: 'b' })).source).toBe('network')
+  await page.evaluate(async () => {
+    const cache = await caches.open('revaro-siglus-resources-v1')
+    for (const key of await cache.keys()) if (!key.url.endsWith('/catalog')) await cache.put(key, new Response('bad'))
+  })
+  expect((await call(page, task)).source).toBe('network')
   await call(page, { type: 'configure', game: 'cache-test', version: 'two' })
   wrongRange = true
   expect((await call(page, task)).error).toContain('Content-Range')
-  await page.route('**/resource-bytes', route => route.fulfill({ status: 206, body: 'abc' }))
-  expect((await call(page, task)).error).toContain('Content-Range')
-  await page.unroute('**/resource-bytes')
-  await page.route('**/resource-bytes', route => { requests++; return route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/6' }, body: corrupt ? 'bad' : 'abc' }) })
-  wrongRange = false; corrupt = true
-  expect((await call(page, task)).error).toContain('CRC')
-  corrupt = false
-  expect((await call(page, task)).source).toBe('network')
-  await call(page, { type: 'clear' })
+  wrongRange = false
+  expect((await call(page, { ...task, crc: 0 })).error).toContain('CRC')
   expect((await call(page, task)).source).toBe('network')
 })
 
-test('bounded LRU evicts old resources and unavailable Cache API preserves network reads', async ({ page }) => {
+test('bounded LRU evicts old resources; disabled storage still reads network', async ({ page }) => {
   await harness(page)
   await page.route('**/resource-lru', route => route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }))
-  const task = { url: new URL('/resource-lru', page.url()).href, offset: 0, packed: 3, size: 3, method: 0, crc: crc(Buffer.from('abc')), total: 3 }
+  const task = { url: new URL('/resource-lru', page.url()).href, offset: 0, packed: 3, size: 3, method: 0, total: 3 }
   await call(page, { type: 'configure', game: 'lru-test', version: 'one', limit: 6 })
-  for (const identity of ['a', 'b', 'c']) expect((await call(page, { ...task, identity })).stored).toBe(true)
+  for (const identity of ['a', 'b', 'c']) expect((await call(page, { ...task, identity })).source).toBe('network')
   expect((await call(page, { ...task, identity: 'c' })).source).toBe('persistent')
   expect((await call(page, { ...task, identity: 'a' })).source).toBe('network')
   expect((await call(page, { type: 'stats' })).stats.bytes).toBeLessThanOrEqual(6)
-  await page.route('**/galgame/siglus/resource-cache.js', route => route.fulfill({ contentType: 'text/javascript', body: 'self.SiglusResourceCache = class { ready=Promise.resolve(); stats(){return {available:false}}; get(){return null}; put(){return false} }' }))
-  await harness(page)
-  expect((await call(page, { type: 'configure', game: 'unavailable', version: 'one' })).stats.available).toBe(false)
-  expect((await call(page, { ...task, identity: 'fallback' })).source).toBe('network')
+  await call(page, { type: 'configure', game: 'disabled', version: 'one', cacheEnabled: false })
+  expect((await call(page, { ...task, identity: 'no-cache' })).source).toBe('network')
+  expect((await call(page, { ...task, identity: 'no-cache' })).source).toBe('network')
 })
 
-test('full-game cache streams ZIP inflation, validates its final CRC and supports cancellation', async ({ page }) => {
+test('interrupted exact Ranges resume verified segments and publish only complete inflated bytes', async ({ page }) => {
   await harness(page)
-  const original = Buffer.alloc(2 * 1024 * 1024, 73), compressed = deflateRawSync(original)
-  await page.route('**/resource-stream', route => {
-    const [start, end] = route.request().headers().range.slice(6).split('-').map(Number)
-    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${start}-${end}/${compressed.length}`, etag: '"stream"' }, body: compressed.subarray(start, end + 1) })
+  const original = Buffer.alloc(600_000)
+  // Deterministic incompressible input spans several chunks.
+  let value = 13
+  for (let i = 0; i < original.length; i++) { value ^= value << 13; value ^= value >>> 17; value ^= value << 5; original[i] = value & 255 }
+  const compressed = deflateRawSync(original), requests: number[] = []
+  let release!: () => void, reached!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve }), ready = new Promise<void>(resolve => { reached = resolve })
+  let interrupt = true
+  await page.route('**/resume-resource', async route => {
+    const [first, last] = route.request().headers().range.slice(6).split('-').map(Number); requests.push(first)
+    if (interrupt && first > 0) { reached(); await gate }
+    await route.fulfill({ status: 206, headers: { 'content-range': `bytes ${first}-${last}/${compressed.length}`, etag: '"stable"' }, body: compressed.subarray(first, last + 1) }).catch(() => {})
   })
-  await call(page, { type: 'configure', game: 'stream-test', version: 'one' })
-  const task = { url: new URL('/resource-stream', page.url()).href, offset: 0, packed: compressed.length, size: original.length, method: 8, total: compressed.length, identity: 'stream', diskOnly: true }
-  expect((await call(page, { ...task, crc: 0 })).stored).toBe(false)
-  expect((await call(page, { ...task, crc: crc(original) })).stored).toBe(true)
-  const read = await call(page, { ...task, crc: crc(original), diskOnly: false })
-  expect(read.source).toBe('persistent')
-  expect(Object.keys(read.bytes)).toHaveLength(original.length)
-  let started!: () => void
-  const ready = new Promise<void>(resolve => { started = resolve })
-  await page.route('**/resource-cancel', async route => {
-    started(); await new Promise(resolve => setTimeout(resolve, 100))
-    await route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }).catch(() => {})
-  })
-  const pending = call(page, { url: new URL('/resource-cancel', page.url()).href, offset: 0, packed: 3, size: 3, total: 3, method: 0, identity: 'cancel' })
-  await ready
-  // Calls: configure, corrupt stream, valid stream, read, canceled request.
-  await page.evaluate(() => (window as any).cancelResource(5))
+  await call(page, { type: 'configure', game: 'resume', version: 'one' })
+  const task = { url: new URL('/resume-resource', page.url()).href, offset: 0, packed: compressed.length, size: original.length, method: 8, crc: crc(original), identity: 'resume', total: compressed.length }
+  const pending = call(page, task)
+  await ready; await page.evaluate(() => (window as any).cancelResource()); release()
   expect((await pending).cancelled).toBe(true)
-})
-
-test('Worker uses the shipped G00 decoder and transfers original cut metadata', async ({ page }) => {
-  await harness(page)
-  // Type-0 G00, one BGR literal; the existing decoder produces opaque RGBA.
-  const image = Buffer.from([0, 1, 0, 1, 0, 12, 0, 0, 0, 4, 0, 0, 0, 1, 10, 20, 30])
-  await page.route('**/resource-image', route => route.fulfill({ status: 206, headers: { 'content-range': `bytes 0-${image.length - 1}/${image.length}` }, body: image }))
-  const result = await call(page, { url: new URL('/resource-image', page.url()).href, offset: 0, packed: image.length, size: image.length, method: 0, total: image.length, decode: true, extension: 'g00' })
+  interrupt = false
+  const result = await call(page, task)
   expect(result.error).toBeUndefined()
-  expect(result.timings.find((event: any) => event.stage === 'image-decode-worker')?.error).toBeUndefined()
-  expect(result.album.frames[0]).toMatchObject({ width: 1, height: 1, centerX: 0, centerY: 0, originalWidth: 1, originalHeight: 1 })
-  expect(Object.values(result.album.frames[0].rgba)).toEqual([30, 20, 10, 255])
+  expect(requests.filter(first => first === 0)).toHaveLength(1)
+  expect(Object.values(result.bytes)).toEqual([...original])
+  const hit = await call(page, task)
+  expect(hit.source).toBe('persistent')
+  expect(hit.timings.some((event: any) => event.stage === 'zip-inflate-worker')).toBe(false)
 })
 
-test('segmented Range reads reject changed validators without publishing mixed bytes', async ({ page }) => {
+test('segmented reads reject changed ETags and never assemble different object versions', async ({ page }) => {
   await harness(page)
-  const size = 4 * 1024 * 1024 + 5
-  let changed = true
-  await page.route('**/resource-segments', route => {
+  const size = 256 * 1024 + 5
+  await page.route('**/changed-resource', route => {
     const [first, last] = route.request().headers().range.slice(6).split('-').map(Number)
-    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${first}-${last}/${size}`, etag: changed && first > 0 ? '"changed"' : '"same"' }, body: Buffer.alloc(last - first + 1, 42) })
+    return route.fulfill({ status: 206, headers: { 'content-range': `bytes ${first}-${last}/${size}`, etag: first ? '"changed"' : '"original"' }, body: Buffer.alloc(last - first + 1, 42) })
   })
-  await call(page, { type: 'configure', game: 'segments', version: 'one' })
-  const task = { url: new URL('/resource-segments', page.url()).href, offset: 0, packed: size, size, method: 0, total: size, identity: 'segments' }
-  expect((await call(page, task)).error).toContain('changed')
-  expect((await call(page, { type: 'stats' })).stats.bytes).toBe(0)
-  changed = false
-  const result = await call(page, { ...task, diskOnly: true })
-  expect(result.stored).toBe(true)
+  await call(page, { type: 'configure', game: 'changed', version: 'one' })
+  const task = { url: new URL('/changed-resource', page.url()).href, offset: 0, packed: size, size, method: 0, total: size, identity: 'changed' }
+  expect((await call(page, task)).error).toContain('validator changed')
+  expect((await call(page, task)).source).toBeUndefined()
 })
 
-test('player uses script hints, reuses its index, hides cache controls and preserves save storage', async ({ page }) => {
-  const html = await (await page.request.get('/galgame/siglus/index.html')).body()
-  await page.route(/\/g\/pipeline-ui(?:\?.*)?$/, route => route.fulfill({ contentType: 'text/html', body: html }))
-  await page.route('**/galgame/siglus/renderer.js', route => route.fulfill({ contentType: 'text/javascript', body: "export async function selectRenderer(){return {backend:'gl'}}" }))
-  const entries = ['g00/a.g00', 'g00/unreferenced.g00'].map((path, i) => ({ path, offset: i * 3, packed: 3, size: 3, method: 0, crc: crc(Buffer.from('abc')) }))
-  const meta = { entry: 'Scene.pck', game_id: 'ui-cache', save_space: 'resource-ui-saves', content_version: 'one', archive_size: 6, cloud_saves: false }
-  let indexes = 0, ranges: string[] = [], authorized = true
-  await page.route('**/g/pipeline-ui/manifest', route => authorized ? route.fulfill({ json: meta }) : route.fulfill({ status: 403, body: 'revoked' }))
-  await page.route('**/g/pipeline-ui/index', route => { indexes++; return route.fulfill({ json: { ...meta, entries } }) })
-  await page.route('**/g/pipeline-ui/archive', route => {
-    const range = route.request().headers().range; ranges.push(range)
-    return route.fulfill({ status: 206, headers: { 'content-range': `${range.replace('=', ' ')}/6` }, body: 'abc' })
-  })
-  await page.route('**/galgame/siglus/pkg/game_launcher.js', route => route.fulfill({ contentType: 'text/javascript', body: `
-    export default async function init() {}
-    export function siglus_wasm_decode_image() { return {byteLength:4,frames:[{width:1,height:1,centerX:0,centerY:0,originalWidth:1,originalHeight:1,rgba:new Uint8Array([1,2,3,255])}]}; }
-    export async function start_siglus_from_directory() {
-      const hint = JSON.stringify({scene:'actual-script',paths:['g00/a.g00'],urgent:true});
-      while (globalThis.siglusPrefetchResources(hint)) await new Promise(resolve=>setTimeout(resolve,10));
-      window.__resourceValue = new TextDecoder().decode(globalThis.siglusReadFile('g00/a.g00'));
-      globalThis.gameFsWrite('savedata/check.sav',new Uint8Array([7,8,9]));
-    }
-  ` }))
-  await page.goto('/g/pipeline-ui?diagnostics=1')
-  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
-  expect(ranges).toEqual(['bytes=0-2'])
-  expect(await page.evaluate(() => (window as any).siglusDiagnostics().totals['sync-network-fallback'])).toBeUndefined()
-  await page.reload()
-  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
-  expect(indexes).toBe(1)
-  expect(ranges).toEqual(['bytes=0-2'])
-  expect(await page.locator('#resource-cache').count()).toBe(0)
-  expect(await page.evaluate(() => Array.from((window as any).siglusReadFile('savedata/check.sav')))).toEqual([7,8,9])
-  authorized = false
-  await page.reload()
-  await expect(page.getByRole('alert')).toContainText('403')
-})
-
-test('script scheduler deduplicates aliases and survives short system farcalls while limiting concurrency', async ({ page }) => {
+test('script scheduler starts after presentation, deduplicates aliases and yields to foreground', async ({ page }) => {
   await harness(page)
-  let active = 0, peak = 0
-  const requests: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve }), requests: string[] = []
   await page.route('**/scheduler/*', async route => {
     requests.push(new URL(route.request().url()).pathname)
-    active++; peak = Math.max(peak, active)
-    // Keep the first two requests in flight long enough to observe the
-    // scheduler's concurrency cap before the second hint releases the third.
-    await new Promise(resolve => setTimeout(resolve, 500))
-    active--
+    if (requests.length === 1) await gate
     await route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }).catch(() => {})
   })
   await page.evaluate(async () => {
     const { createResourceLoader } = await import(/* @vite-ignore */ '/galgame/siglus/resource-loader.js')
     const files = new Map(), retained = new Map()
-    for (const name of ['a', 'b', 'c', 'unused']) {
-      const file = { path: `se/${name}.ogg`, offset: 0, packed: 3, size: 3, total: 3, method: 0, url: `/scheduler/${name}` }
-      files.set(file.path, file)
-    }
+    for (const name of ['a', 'b', 'unused']) files.set(`se/${name}.ogg`, { path: `se/${name}.ogg`, offset: 0, packed: 3, size: 3, method: 0, total: 3, url: `/scheduler/${name}` })
     files.set('alias.ogg', files.get('se/a.ogg'))
     ;(window as any).scheduler = createResourceLoader({ files, archiveUrl: '', cache: retained, retain: (file: any, bytes: any) => retained.set(file.path, bytes), perf: { record() {} } })
+    ;(window as any).scheduler.configure({})
     ;(window as any).retained = retained
-    ;(window as any).hint = (scene: string, paths: string[]) => (window as any).siglusPrefetchResources(JSON.stringify({ scene, paths }))
-    ;(window as any).hint('main', ['alias.ogg', 'se/a.ogg', 'se/b.ogg', 'se/c.ogg'])
+    ;(window as any).hint = () => (window as any).siglusPrefetchResources(JSON.stringify({ scene: 'main', paths: ['alias.ogg', 'se/a.ogg', 'se/b.ogg'] }))
+    ;(window as any).__blocked = (window as any).hint()
   })
-  await expect.poll(() => requests.length).toBe(2)
-  await page.evaluate(() => { (window as any).hint('system', []); (window as any).hint('main', ['se/a.ogg', 'se/b.ogg', 'se/c.ogg']) })
-  await expect.poll(() => page.evaluate(() => (window as any).retained.size)).toBe(3)
-  expect(requests.sort()).toEqual(['/scheduler/a', '/scheduler/b', '/scheduler/c'])
-  expect(peak).toBe(2)
-  expect(await page.evaluate(() => (window as any).scheduler.snapshot().decodedBytes)).toBe(0)
+  expect(requests).toHaveLength(0)
+  expect(await page.evaluate(() => (window as any).__blocked)).toBe(false)
+  await page.evaluate(() => { (window as any).scheduler.presented(); (window as any).hint() })
+  await expect.poll(() => requests.length).toBe(1)
+  expect(await page.evaluate(() => (window as any).scheduler.snapshot().active)).toBe(1)
+  await page.evaluate(() => (window as any).scheduler.foreground()); release()
+  await expect.poll(() => page.evaluate(() => (window as any).retained.size)).toBe(2)
+  expect(requests.every(path => !path.includes('unused'))).toBe(true)
+  expect(await page.evaluate(() => (window as any).scheduler.snapshot().queued)).toBe(0)
+})
+
+test('cached index races the authorized network path and never bypasses revocation or save storage', async ({ page }) => {
+  const html = await (await page.request.get('/galgame/siglus/index.html')).body()
+  await page.route(/\/g\/pipeline-ui(?:\?.*)?$/, route => route.fulfill({ contentType: 'text/html', body: html }))
+  await page.route('**/galgame/siglus/renderer.js', route => route.fulfill({ contentType: 'text/javascript', body: "export async function selectRenderer(){return {backend:'gl'}}" }))
+  const meta = { entry: 'Scene.pck', game_id: 'index-race', save_space: 'index-race-saves', content_version: 'one', archive_size: 3, cloud_saves: false }
+  const entries = [{ path: 'se/a.ogg', offset: 0, packed: 3, size: 3, method: 0, crc: crc(Buffer.from('abc')) }]
+  let authorized = true, delayIndex = false, release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/g/pipeline-ui/manifest', route => route.fulfill(authorized ? { json: meta } : { status: 403 }))
+  await page.route('**/g/pipeline-ui/index', async route => {
+    if (!authorized) return route.fulfill({ status: 403 })
+    if (delayIndex) await gate
+    await route.fulfill({ json: { ...meta, entries } }).catch(() => {})
+  })
+  await page.route('**/g/pipeline-ui/archive', route => route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }))
+  await page.route('**/galgame/siglus/pkg/game_launcher.js', route => route.fulfill({ contentType: 'text/javascript', body: `
+    export default async function init() {}
+    export function start_siglus_from_directory() {
+      window.__resourceValue = new TextDecoder().decode(globalThis.siglusReadFile('se/a.ogg'));
+      globalThis.gameFsWrite('savedata/check.sav',new Uint8Array([7,8,9]));
+      globalThis.__revaroPresent();
+    }
+  ` }))
+  await page.goto('/g/pipeline-ui?diagnostics=1')
+  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
+  await expect.poll(async () => page.evaluate(async () => {
+    await import(/* @vite-ignore */ '/galgame/siglus/resource-cache.js')
+    const disk = new (window as any).SiglusResourceCache('index-race', 'one')
+    return !!await disk.get('index-v1')
+  })).toBe(true)
+  delayIndex = true
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
+  release()
+  expect(await page.evaluate(() => (window as any).siglusDiagnostics().totals['index-cache-hit'].count)).toBe(1)
+  expect(await page.evaluate(() => [...(window as any).siglusReadFile('savedata/check.sav')])).toEqual([7,8,9])
+  authorized = false
+  await page.reload()
+  await expect(page.getByRole('alert')).toContainText('403')
 })

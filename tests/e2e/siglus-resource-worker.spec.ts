@@ -30,6 +30,6 @@ test('resource worker reads binary ranges, inflates and rejects corrupt bytes', 
       return results
     } finally { worker.terminate() }
   })
-  expect(results).toEqual([{ id: 1, error: undefined, text: 'abc' }, { id: 2, error: undefined, text: 'abc' }, { id: 3, error: 'Prefetch size/CRC mismatch', text: undefined }, { id: 4, error: undefined, text: 'abc' }])
+  expect(results).toEqual([{ id: 1, error: undefined, text: 'abc' }, { id: 2, error: undefined, text: 'abc' }, { id: 3, error: 'Background resource size/CRC mismatch', text: undefined }, { id: 4, error: undefined, text: 'abc' }])
   expect(ranges).toEqual(['bytes=7-9', 'bytes=7-11', 'bytes=7-9', 'bytes=7-9'])
 })
