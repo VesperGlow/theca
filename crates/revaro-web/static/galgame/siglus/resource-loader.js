@@ -13,15 +13,32 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
     let worker;
     try { if (globalThis.Worker) worker = new Worker(new URL('./resource-worker.js', import.meta.url)); } catch (_) { disabled = true; }
     function rpc(task, file) {
-        if (!worker || disabled) return Promise.resolve({ error: 'Resource Worker unavailable' });
+        if (!worker || disabled) {
+            const error = 'Resource Worker unavailable';
+            console.error('[Siglus resources] background load unavailable; using synchronous fallback', {
+                stage: task.type || 'resource', path: file?.path, error,
+            });
+            return Promise.resolve({ error });
+        }
         return new Promise(resolve => {
             const id = ++serial;
             const timeout = setTimeout(() => {
                 worker.postMessage({ type: 'cancel', id });
-                inFlight.delete(id); resolve({ error: 'Resource Worker timed out' });
+                inFlight.delete(id);
+                const error = 'Resource Worker timed out';
+                console.error('[Siglus resources] background load timed out; using synchronous fallback', {
+                    stage: task.type || 'resource', path: file?.path, error,
+                });
+                resolve({ error });
             }, task.diskOnly ? 300000 : 30000);
             inFlight.set(id, { resolve, timeout, file, diskOnly: task.diskOnly });
-            try { worker.postMessage({ ...task, id }); } catch (error) { clearTimeout(timeout); inFlight.delete(id); resolve({ error: error.message }); }
+            try { worker.postMessage({ ...task, id }); } catch (error) {
+                clearTimeout(timeout); inFlight.delete(id);
+                console.error('[Siglus resources] background load could not start; using synchronous fallback', {
+                    stage: task.type || 'resource', path: file?.path, error: error.message,
+                });
+                resolve({ error: error.message });
+            }
         });
     }
     if (worker) {
@@ -34,6 +51,7 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
         };
         worker.onerror = event => {
             event.preventDefault(); disabled = true;
+            console.error('[Siglus resources] Worker failed; using synchronous fallback', event.message || event.error || event);
             for (const entry of inFlight.values()) { clearTimeout(entry.timeout); entry.resolve({ error: 'Resource Worker failed' }); }
             inFlight.clear(); worker.terminate();
             for (const entry of queued.splice(0)) { requests.delete(entry.file.path); entry.resolve(); }
@@ -66,7 +84,13 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
             total: file.total, etag: file.etag, identity: identity(file), decode: !options.diskOnly && isImage(file),
             extension: file.path.split('.').pop().toLowerCase(), diskOnly: options.diskOnly }, file);
         if (taskEpoch !== epoch || data.cancelled) return data;
-        if (data.error) { failed.add(file.path); perf.record('prefetch-failed', 0, { path: file.path, error: data.error }); }
+        if (data.error) {
+            failed.add(file.path);
+            console.error('[Siglus resources] background resource failed; using synchronous fallback', {
+                path: file.path, error: data.error, cancelled: data.cancelled,
+            });
+            perf.record('prefetch-failed', 0, { path: file.path, error: data.error });
+        }
         else if (!options.diskOnly) {
             retain(file, data.bytes); addAlbum(file, data.album);
             // A decoder refusal keeps bytes usable and prevents repeated speculative retries.
@@ -143,13 +167,14 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf })
         return hint.urgent && pending;
     };
     globalThis.siglusTakeDecodedImage = path => {
+        if (!globalThis.siglusAllowDecodedImages) return undefined;
         const file = getFile(path), album = file && decoded.get(file.path);
         if (!album) return undefined;
         decoded.delete(file.path); decodedBytes -= album.byteLength;
         return album;
     };
     globalThis.siglusNextWarmImage = () => {
-        if (document.hidden || globalThis.siglusResourcesPending) return undefined;
+        if (!globalThis.siglusAllowTextureWarmup || document.hidden || globalThis.siglusResourcesPending) return undefined;
         while (warmQueue.length) { const path = warmQueue.shift(); if (decoded.has(path)) return warmPaths.get(path) || path; }
     };
     document.addEventListener('visibilitychange', () => { if (document.hidden) cancelSpeculation(); else schedule(); });

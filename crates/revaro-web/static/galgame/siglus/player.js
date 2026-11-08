@@ -22,6 +22,12 @@ const phase = (name, start, detail = {}) => perf.record(name, performance.now() 
 let loader;
 let resourceCache;
 const startupAt = performance.now();
+// Keep the first frame on the validated synchronous path. A speculative
+// decoded album or early GPU upload must not be able to replace the initial
+// frame with a black canvas on stricter browsers; background work is reused
+// after a real frame reaches the display pipeline.
+globalThis.siglusAllowDecodedImages = false;
+globalThis.siglusAllowTextureWarmup = false;
 if (perf.enabled) {
     const render = SuperResolution.prototype.render;
     SuperResolution.prototype.render = function (...args) {
@@ -30,7 +36,15 @@ if (perf.enabled) {
         finally { phase('upscale-render', started, { gpuMs: this.gpuMs || 0 }); }
     };
 }
-function presented() { perf.presented(); loader?.presented(); }
+function presented() {
+    perf.presented();
+    if (!globalThis.siglusAllowDecodedImages) {
+        globalThis.siglusAllowDecodedImages = true;
+        globalThis.siglusAllowTextureWarmup = true;
+        console.info('[Siglus resources] first frame presented; enabling decoded-image reuse and texture warmup');
+    }
+    loader?.presented();
+}
 // One current voice archive, independent of the small-resource LRU. Total
 // retained resource bytes stay bounded by 64 MiB + 64 MiB.
 let voicePack;
@@ -379,42 +393,6 @@ async function loadIndex() {
     phase('resource-index', started, { hit: false });
     return { ...value, entries: full.entries };
 }
-function installCacheControls() {
-    const panel = document.createElement('details'); panel.id = 'resource-cache';
-    const summary = document.createElement('summary'); summary.textContent = '本地缓存'; panel.append(summary);
-    const description = document.createElement('p'); description.textContent = '默认按需缓存。完整缓存仅下载游戏资源，存档仍与服务端同步。'; panel.append(description);
-    const download = document.createElement('button'); download.textContent = '缓存完整游戏'; panel.append(download);
-    const cancel = document.createElement('button'); cancel.textContent = '取消下载'; cancel.hidden = true; panel.append(cancel);
-    const clear = document.createElement('button'); clear.textContent = '清理资源缓存'; panel.append(clear);
-    const progress = document.createElement('progress'); progress.max = 1; progress.value = 0; progress.hidden = true; panel.append(progress);
-    const status = document.createElement('p'); status.setAttribute('role', 'status'); panel.append(status);
-    let active = false;
-    download.onclick = async () => {
-        if (active) return;
-        active = true; download.disabled = clear.disabled = true; cancel.hidden = false; progress.hidden = false;
-        status.textContent = '正在准备完整缓存…';
-        try {
-            await loader.cacheAll([...files.values()], ({ done, total }) => {
-                progress.value = done / total;
-                status.textContent = `${(done / 1024 ** 2).toFixed(1)} / ${(total / 1024 ** 2).toFixed(1)} MiB`;
-            });
-            status.textContent = '游戏资源已完整缓存';
-        } catch (error) { status.textContent = error.name === 'AbortError' ? '已取消，完成的缓存会保留' : error.message; }
-        finally { active = false; download.disabled = clear.disabled = false; cancel.hidden = true; }
-    };
-    cancel.onclick = () => loader.cancel();
-    clear.onclick = async () => {
-        clear.disabled = download.disabled = true;
-        try { await loader.clear(); await resourceCache?.clear(); status.textContent = '游戏资源缓存已清理'; }
-        catch (_) { status.textContent = '缓存清理失败，可重新尝试'; }
-        finally { clear.disabled = download.disabled = false; }
-    };
-    if (perf.enabled) {
-        const exportButton = document.createElement('button'); exportButton.textContent = '导出性能诊断'; exportButton.onclick = () => globalThis.siglusExportDiagnostics(); panel.append(exportButton);
-    }
-    for (const type of ['pointerdown', 'pointerup', 'keydown', 'keyup', 'wheel']) panel.addEventListener(type, event => event.stopPropagation());
-    document.body.append(panel);
-}
 async function start() {
     try {
         siglusProbe.renderer = await selectRenderer();
@@ -455,7 +433,6 @@ async function start() {
         }, perf });
         await loader.configure(meta);
         globalThis.siglusResourceState = () => ({ ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
-        installCacheControls();
         await warmStartupResources();
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();

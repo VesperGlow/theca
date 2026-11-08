@@ -122,7 +122,7 @@ test('segmented Range reads reject changed validators without publishing mixed b
   expect(result.stored).toBe(true)
 })
 
-test('player uses script hints, reuses its index, offers full caching and preserves save storage', async ({ page }) => {
+test('player uses script hints, reuses its index, hides cache controls and preserves save storage', async ({ page }) => {
   const html = await (await page.request.get('/galgame/siglus/index.html')).body()
   await page.route(/\/g\/pipeline-ui(?:\?.*)?$/, route => route.fulfill({ contentType: 'text/html', body: html }))
   await page.route('**/galgame/siglus/renderer.js', route => route.fulfill({ contentType: 'text/javascript', body: "export async function selectRenderer(){return {backend:'gl'}}" }))
@@ -153,12 +153,7 @@ test('player uses script hints, reuses its index, offers full caching and preser
   await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
   expect(indexes).toBe(1)
   expect(ranges).toEqual(['bytes=0-2'])
-  await page.locator('#resource-cache summary').click()
-  await page.getByRole('button', { name: '缓存完整游戏', exact: true }).click()
-  await expect(page.locator('#resource-cache [role=status]')).toHaveText('游戏资源已完整缓存')
-  expect(ranges).toEqual(['bytes=0-2', 'bytes=3-5'])
-  await page.getByRole('button', { name: '清理资源缓存', exact: true }).click()
-  await expect(page.locator('#resource-cache [role=status]')).toHaveText('游戏资源缓存已清理')
+  expect(await page.locator('#resource-cache').count()).toBe(0)
   expect(await page.evaluate(() => Array.from((window as any).siglusReadFile('savedata/check.sav')))).toEqual([7,8,9])
   authorized = false
   await page.reload()
@@ -172,7 +167,9 @@ test('script scheduler deduplicates aliases and survives short system farcalls w
   await page.route('**/scheduler/*', async route => {
     requests.push(new URL(route.request().url()).pathname)
     active++; peak = Math.max(peak, active)
-    await new Promise(resolve => setTimeout(resolve, 100))
+    // Keep the first two requests in flight long enough to observe the
+    // scheduler's concurrency cap before the second hint releases the third.
+    await new Promise(resolve => setTimeout(resolve, 500))
     active--
     await route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }).catch(() => {})
   })

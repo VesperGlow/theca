@@ -1,9 +1,42 @@
 import { test, expect } from '@playwright/test'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { inflateSync } from 'node:zlib'
 
 const gameUrl = process.env.SIGLUS_REAL_GAME_URL
 const browser = process.env.E2E_BROWSER || 'chromium'
+
+function hasVisiblePixels(png: Buffer) {
+  let offset = 8, width = 0, height = 0, idat = Buffer.alloc(0)
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset); offset += 4
+    const type = png.toString('ascii', offset, offset + 4); offset += 4
+    const body = png.subarray(offset, offset + length); offset += length + 4
+    if (type === 'IHDR') { width = body.readUInt32BE(0); height = body.readUInt32BE(4) }
+    if (type === 'IDAT') idat = Buffer.concat([idat, body])
+    if (type === 'IEND') break
+  }
+  const raw = inflateSync(idat), stride = width * 4, pixels = Buffer.alloc(height * stride)
+  let source = 0, visible = 0
+  for (let y = 0; y < height; y++) {
+    const filter = raw[source++], row = pixels.subarray(y * stride, (y + 1) * stride)
+    const previous = y ? pixels.subarray((y - 1) * stride, y * stride) : null
+    for (let x = 0; x < stride; x++) {
+      const left = x >= 4 ? row[x - 4] : 0, up = previous?.[x] || 0, upperLeft = previous?.[x - 4] || 0
+      let value = raw[source++]
+      if (filter === 1) value += left
+      else if (filter === 2) value += up
+      else if (filter === 3) value += Math.floor((left + up) / 2)
+      else if (filter === 4) {
+        const p = left + up - upperLeft, pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upperLeft)
+        value += pa <= pb && pa <= pc ? left : pb <= pc ? up : upperLeft
+      }
+      row[x] = value & 255
+    }
+    for (let x = 0; x < stride; x += 4) if (row[x + 3] > 0 && Math.max(row[x], row[x + 1], row[x + 2]) > 12) visible++
+  }
+  return visible > width * height * 0.01
+}
 test.use({ launchOptions: {
   ...(process.env.PLAYWRIGHT_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH } : {}),
   args: browser === 'chromium' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-unsafe-webgpu'] : [],
@@ -69,6 +102,7 @@ for (const scenario of cases) {
       const first = await state()
       expect(first.renderer.backend).toBe(scenario.backend)
       expect(first.ui.text).toBeTruthy()
+      expect(hasVisiblePixels(await page.screenshot()), `first frame is not black (${scenario.name})`).toBe(true)
       expect(first.canvas.width).toBe(first.ui.logical_size[0])
       expect(first.canvas.height).toBe(first.ui.logical_size[1])
       if (scenario.limit) expect(first.canvas.width).toBeLessThanOrEqual(2048)
@@ -85,6 +119,7 @@ for (const scenario of cases) {
         await page.waitForTimeout(500)
       }
       await expect.poll(async () => (await state()).ui.status).not.toBe(beforeClick.ui.status)
+      expect(hasVisiblePixels(await page.screenshot()), `scene frame is not black (${scenario.name})`).toBe(true)
       await mkdir(dirname(testInfo.outputPath('game-desktop.png')), { recursive: true })
       await page.screenshot({ path: testInfo.outputPath('game-desktop.png') })
       await page.setViewportSize({ width: 390, height: 844 })
@@ -105,3 +140,30 @@ for (const scenario of cases) {
     })
   })
 }
+
+test('real game renders through the synchronous fallback when the resource Worker is unavailable', async ({ page }) => {
+  test.skip(!gameUrl, 'Set SIGLUS_REAL_GAME_URL to a local game share')
+  test.setTimeout(120_000)
+  await page.addInitScript(() => {
+    ;(window as any).__siglusProbeUi = true
+    Object.defineProperty(window, 'Worker', { configurable: true, value: undefined })
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: undefined })
+  })
+  const errors: string[] = []
+  const resourceLogs: string[] = []
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().startsWith('[Siglus resources]')) resourceLogs.push(message.text())
+    else if (message.type() === 'error') errors.push(message.text())
+  })
+  await page.goto(gameUrl!, { waitUntil: 'domcontentloaded' })
+  await page.waitForFunction(() => (window as any).__siglusUi || (window as any).siglusProbe?.phase === 'failed', {}, { timeout: 60_000 })
+  await expect(page.getByRole('alert')).toBeHidden()
+  await page.locator('canvas').click()
+  await page.waitForFunction(() => JSON.parse((window as any).__siglusUi || '{}').text?.length || (window as any).siglusProbe?.phase === 'failed', {}, { timeout: 60_000 })
+  await expect(page.getByRole('alert')).toBeHidden()
+  expect(await page.locator('#resource-cache').count()).toBe(0)
+  expect(hasVisiblePixels(await page.screenshot()), 'synchronous fallback left a black canvas').toBe(true)
+  expect(resourceLogs.length).toBeGreaterThan(0)
+  expect(errors).toEqual([])
+})
