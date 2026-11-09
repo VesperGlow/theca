@@ -16,7 +16,7 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf, i
     const task = file => ({ url: new URL(file.url || archiveUrl, location.href).href, offset: file.offset,
         packed: file.packed, size: file.size, method: file.method, crc: file.crc,
         total: file.total, etag: file.etag, identity: identity(file), path: file.path,
-        object: flags.get('tuning') === 'on' ? file.runtime?.object : undefined });
+        object: flags.get('tuning') !== 'off' ? file.runtime?.object : undefined });
     const eligible = file => file && file.size > 0 && file.packed > 0 && file.size <= MAX_FILE && file.packed <= MAX_FILE;
     function log(error, file) {
         console.warn('[Siglus resources] bypassing background cache; original VFS remains active', { path: file?.path, error: String(error) });
@@ -137,7 +137,7 @@ export function createResourceLoader({ files, archiveUrl, cache, retain, perf, i
     return {
         configure(value) {
             meta = value;
-            startup = flags.get('tuning') === 'on' && prefetchEnabled && Array.isArray(value.startup_scene)
+            startup = flags.get('tuning') !== 'off' && prefetchEnabled && Array.isArray(value.startup_scene)
                 ? value.startup_scene.slice(0, 64) : [];
         },
         foreground: pause,

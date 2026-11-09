@@ -156,7 +156,7 @@ test('authorized index remains required and cache never bypasses revocation or s
       globalThis.__revaroPresent();
     }
   ` }))
-  await page.goto('/g/pipeline-ui?diagnostics=1')
+  await page.goto('/g/pipeline-ui?diagnostics=1&tuning=off')
   await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
   await expect.poll(async () => page.evaluate(async () => {
     await import(/* @vite-ignore */ '/galgame/siglus/resource-cache.js')
@@ -223,7 +223,7 @@ test('candidate startup plan yields to live script and never requeues a cancelle
     if (name === 'live') await gate
     await route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }).catch(() => {})
   })
-  await page.goto('/candidate-scheduler?tuning=on&cache=off')
+  await page.goto('/candidate-scheduler?cache=off')
   await page.evaluate(async () => {
     const { createResourceLoader } = await import(/* @vite-ignore */ '/galgame/siglus/resource-loader.js')
     const files = new Map(), retained = new Map()

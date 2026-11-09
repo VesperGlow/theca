@@ -7,6 +7,7 @@ import { displayedFrame } from './siglus-visual-helper'
 const sourceUrl = process.env.SIGLUS_REAL_GAME_URL
 const runs = Math.max(1, Math.min(10, Number(process.env.SIGLUS_BENCHMARK_RUNS) || 1))
 const compare = process.env.SIGLUS_BENCHMARK_COMPARE === '1'
+const defaults = process.env.SIGLUS_ACCEPTANCE_DEFAULTS === '1' && !compare
 const viewport = { width: Number(process.env.SIGLUS_VIEWPORT_WIDTH) || 960, height: Number(process.env.SIGLUS_VIEWPORT_HEIGHT) || 540 }
 const localAssets = process.env.SIGLUS_LOCAL_ASSETS === '1'
 const root = fileURLToPath(new URL('../..', import.meta.url))
@@ -141,7 +142,10 @@ async function run(page: Page, info: any, url: URL, suffix: string, target?: str
   expect(difference, 'Presented pixels must change while playing').toBeGreaterThan(.1)
   expect(await page.locator('#resource-cache').count()).toBe(0)
   expect(errors).toEqual([])
-  const result = await page.evaluate(() => ({ diagnostics: (window as any).siglusDiagnostics?.(), resources: (window as any).siglusResourceState?.() }))
+  const result = await page.evaluate(() => ({ diagnostics: (window as any).siglusDiagnostics?.(), resources: (window as any).siglusResourceState?.(),
+    jspiSupported: typeof (WebAssembly as any).Suspending === 'function' && typeof (WebAssembly as any).promising === 'function' }))
+  expect(result.resources?.tuning).toBe(new URL(page.url()).searchParams.get('tuning') !== 'off')
+  expect(result.resources?.asyncVfs).toBe(result.jspiSupported && new URL(page.url()).searchParams.get('async') === 'on')
   expect(result.diagnostics?.totals?.['first-frame']?.count).toBeGreaterThan(0)
   expect(result.resources?.disabled, 'Normal acceptance must exercise the acceleration layer').toBe(false)
   if (!process.env.SIGLUS_ACCEPTANCE_CACHE_OFF) {
@@ -160,10 +164,12 @@ test('real browser cold/warm startup and consecutive scene comparison', async ({
   // Alternate order between rounds to reduce thermal/network order bias.
   for (let round = 0; round < runs; round++) {
     let endpoint: string | undefined
-    const modes = compare ? (round % 2 ? [true, false] : [false, true]) : [process.env.SIGLUS_TUNING === '1']
+    const modes = compare ? (round % 2 ? [true, false] : [false, true]) : [defaults || process.env.SIGLUS_TUNING === '1']
     for (const tuning of modes) {
       const url = new URL(sourceUrl!)
-      url.searchParams.set('diagnostics', '1'); url.searchParams.set('tuning', tuning ? 'on' : 'off')
+      url.searchParams.set('diagnostics', '1')
+      if (defaults) url.searchParams.delete('tuning')
+      else url.searchParams.set('tuning', tuning ? 'on' : 'off')
       if (process.env.SIGLUS_ACCEPTANCE_CACHE_OFF) {
         url.searchParams.set('cache', 'off'); url.searchParams.set('prefetch', 'off')
       }

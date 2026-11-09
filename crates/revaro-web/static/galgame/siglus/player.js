@@ -24,7 +24,7 @@ const phase = (stage, start, detail = {}) => perf.record(stage, performance.now(
 const startupAt = performance.now();
 let loader, io;
 const asyncVfs = new URLSearchParams(location.search).get('async') === 'on' && typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
-const tuning = new URLSearchParams(location.search).get('tuning') === 'on';
+const tuning = new URLSearchParams(location.search).get('tuning') !== 'off';
 globalThis.siglusAsyncVfs = asyncVfs;
 if (perf.enabled) {
     const render = SuperResolution.prototype.render;
