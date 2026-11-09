@@ -17,6 +17,8 @@ async function state(page: Page) {
 
 async function run(page: Page, testInfo: any, suffix: string) {
   const errors: string[] = []
+  const archiveRequests: string[] = []
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/archive')) archiveRequests.push(request.url()) })
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
   await page.addInitScript(software => {
@@ -43,6 +45,15 @@ async function run(page: Page, testInfo: any, suffix: string) {
     url.searchParams.set('prefetch', 'off')
   }
   await page.goto(url.toString(), { waitUntil: 'domcontentloaded' })
+  if (process.env.SIGLUS_EXPECT_RUNTIME_ONLY) {
+    const response = await page.request.get(new URL(`${url.pathname}/index`, url.origin).toString())
+    expect(response.ok()).toBe(true)
+    const index = await response.json()
+    expect(index.runtime_only).toBe(true)
+    expect(index.archive).toBeNull()
+    expect(index.entries.length).toBeGreaterThan(0)
+    expect(index.entries.every((entry: any) => entry.direct && !entry.fallback && entry.url.includes('/runtime/'))).toBe(true)
+  }
   await page.waitForFunction(() => (window as any).__siglusUi || (window as any).siglusProbe?.phase === 'failed', {}, { timeout: 90_000 })
   await expect(page.getByRole('alert')).toBeHidden()
   // The opening warning/title uses a deliberate fade. Wait for the settled
@@ -78,6 +89,7 @@ async function run(page: Page, testInfo: any, suffix: string) {
   expect(scenes.length).toBeGreaterThan(1)
   expect(await page.locator('#resource-cache').count()).toBe(0)
   expect(errors).toEqual([])
+  if (process.env.SIGLUS_EXPECT_RUNTIME_ONLY) expect(archiveRequests).toEqual([])
   const diagnostics = await page.evaluate(() => (window as any).siglusDiagnostics?.())
   expect(diagnostics?.totals?.['first-frame']?.count).toBeGreaterThan(0)
   return { scenes, diagnostics, errors }

@@ -264,7 +264,7 @@ function read(path, retain = true) {
             loader?.observed(file, data);
             return data;
         } catch (error) {
-            console.warn('[Siglus VFS] runtime resource failed; using original resource', { path, error });
+            console.error('[Siglus VFS] runtime resource failed', { path, error, fallback: !!file.fallback });
             perf.record('runtime-resource-bypass', 0, { path: file.path, error: String(error) });
             if (file.fallback) { file = file.fallback; files.set(key, file); }
             else throw error;
@@ -405,7 +405,7 @@ async function start() {
         const indexAt = performance.now();
         meta = await loadIndex();
         phase('resource-index', indexAt);
-        if(new URLSearchParams(location.search).get('runtime')==='off') {
+        if(!meta.runtime_only && new URLSearchParams(location.search).get('runtime')==='off') {
             meta.entries=meta.entries.flatMap(f=>f.fallback?[f.fallback]:(f.direct?[]:[f]));
         }
         if (!meta.directory && meta.archive_size != null) for (const file of meta.entries) {

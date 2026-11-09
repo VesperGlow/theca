@@ -68,6 +68,11 @@ const BLOCK: usize = 1 << 20;
 const MAX_RESOURCE: usize = 512 << 20;
 const MAX_TOTAL: u64 = 64 << 30;
 const ROOT: &str = "galgame-runtime-v1";
+pub(crate) const SOURCE_MIME: &str = "application/vnd.revaro.game+json";
+
+pub(crate) fn is_source(file: &File) -> bool {
+    file.mime_type == SOURCE_MIME
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Resource {
@@ -86,6 +91,51 @@ pub(crate) struct Manifest {
     pub source_version: String,
     pub version: String,
     pub resources: Vec<Resource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_save_space: Option<String>,
+}
+
+// A promoted source is authoritative, not a disposable cache. Its file hash
+// binds the manifest; it must never try to reopen the retired ZIP.
+pub(crate) async fn read_source(s: &AppState, file: &File) -> Result<Manifest, ApiError> {
+    let bytes = s
+        .store
+        .read(&file.object_key, 32 << 20)
+        .await
+        .map_err(failure)?;
+    if revaro_core::keys::sha256_hex(&bytes) != file.content_hash {
+        return Err(failure("游戏运行索引校验失败"));
+    }
+    let manifest: Manifest = serde_json::from_slice(&bytes).map_err(failure)?;
+    if manifest.format != FORMAT || manifest.engine != "siglus" {
+        return Err(failure("不支持的游戏运行资源格式"));
+    }
+    validate_directory_names(
+        &manifest
+            .resources
+            .iter()
+            .map(|r| r.path.clone())
+            .collect::<Vec<_>>(),
+    )
+    .map_err(failure)?;
+    for r in &manifest.resources {
+        if r.object.len() != 64
+            || !r
+                .object
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || r.sha256.len() != 64
+            || !r
+                .sha256
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+            || r.offset.checked_add(r.size).is_none_or(|end| end > r.total)
+            || r.size > MAX_RESOURCE as u64
+        {
+            return Err(failure(format!("无效的游戏运行资源: {}", r.path)));
+        }
+    }
+    Ok(manifest)
 }
 #[derive(Debug, Serialize)]
 pub(crate) struct Status {
@@ -138,7 +188,10 @@ async fn requeue(
     _u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Status>, ApiError> {
-    let (game, _) = super::catalog::lookup(&s, id.clone()).await?;
+    let (game, file) = super::catalog::lookup(&s, id.clone()).await?;
+    if is_source(&file) {
+        return Err(ApiError::conflict("游戏已使用独立运行资源，无需重新解压"));
+    }
     if game.engine != "siglus" {
         return Err(ApiError::bad_request(
             "当前预处理版本仅支持 Siglus；其他引擎继续使用原路径",
@@ -187,6 +240,9 @@ pub(crate) async fn manifest(
     id: &str,
     file: &File,
 ) -> Result<Option<Manifest>, ApiError> {
+    if is_source(file) {
+        return read_source(s, file).await.map(Some);
+    }
     let id = id.to_owned();
     let text =
         s.db.call_api(move |c| {
@@ -294,7 +350,7 @@ pub(crate) async fn process_next(s: &Arc<AppState>) -> Result<(), String> {
     if s.game_runtime.cancel.is_cancelled() {
         return Ok(());
     }
-    let id=s.db.call(|c|Ok(c.query_row("SELECT game_id FROM game_runtimes WHERE status IN ('queued','processing') ORDER BY updated_at LIMIT 1",[],|r|r.get::<_,String>(0)).optional()?)).await.map_err(|e|e.to_string())?;
+    let id=s.db.call(|c|Ok(c.query_row("SELECT r.game_id FROM game_runtimes r JOIN games g ON g.id=r.game_id JOIN files f ON f.id=g.file_id WHERE r.status IN ('queued','processing') AND COALESCE(f.mime_type,'')<>?1 ORDER BY r.updated_at LIMIT 1",[SOURCE_MIME],|r|r.get::<_,String>(0)).optional()?)).await.map_err(|e|e.to_string())?;
     let Some(id) = id else { return Ok(()) };
     let state = s.clone();
     let task = tokio::spawn(async move {
@@ -328,6 +384,9 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     if game.engine != "siglus" {
         return Err("此版本仅预处理 Siglus".into());
+    }
+    if is_source(&file) {
+        return Err("独立运行资源不能作为压缩包重新预处理".into());
     }
     let version = source_version(s, &file).await.map_err(|e| e.to_string())?;
     let id_owned = id.to_owned();
@@ -458,6 +517,7 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
             source_version: expected,
             version,
             resources: writer.resources,
+            legacy_save_space: None,
         })
     })
     .await

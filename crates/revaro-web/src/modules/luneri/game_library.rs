@@ -156,7 +156,7 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                     <For each=move ||visible.get() key=|g|(g.id.clone(),g.updated_at.clone(),g.runtime_status.clone(),g.runtime_completed) children=move |game| {
                         let cover_id=game.id.clone();let cover_version=game.updated_at.clone();let name=game.name.clone();let card_name=name.clone();let launch_label=format!("启动 {}",name);
                         let engine=revaro_core::luneri::engines::find(&game.engine).map_or(game.engine.as_str(),|adapter|adapter.label).to_owned();
-                        let source_kind=if !game.available{"源文件不可用"}else if game.directory{"游戏目录"}else{"封包"};
+                        let source_kind=if !game.available{"源文件不可用"}else if game.source_name.ends_with(".rvgame"){"运行资源"}else if game.directory{"游戏目录"}else{"封包"};
                         let runtime_hint=match game.runtime_status.as_deref(){Some("processing")|Some("queued")=>game.runtime_total.map(|total|format!(" · 预处理 {}/{}",game.runtime_completed.unwrap_or(0),total)).unwrap_or_else(||" · 预处理中".to_owned()),Some("failed")=>" · 预处理失败（使用原始路径）".to_owned(),Some("ready")=>" · 运行资源就绪".to_owned(),_=>String::new()};
                         let detail=format!("{} · {}{}",engine,source_kind,runtime_hint);
                         let runtime_error=game.runtime_error.clone().unwrap_or_default();

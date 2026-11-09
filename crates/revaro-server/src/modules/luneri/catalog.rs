@@ -147,7 +147,14 @@ async fn source(s: &Arc<AppState>, id: String) -> Result<(File, Vec<String>), Ap
     if f.id == revaro_core::ids::ROOT_ID || f.status != FileStatus::Ready {
         return Err(ApiError::bad_request("请选择已就绪的 ZIP 或游戏目录"));
     }
-    let names = if f.kind == FileKind::Directory {
+    let names = if super::runtime::is_source(&f) {
+        super::runtime::read_source(s, &f)
+            .await?
+            .resources
+            .into_iter()
+            .map(|r| r.path)
+            .collect()
+    } else if f.kind == FileKind::Directory {
         directory_files(s, f.id.clone())
             .await?
             .into_iter()
@@ -240,6 +247,11 @@ async fn save(
         None
     };
     let (file, names) = source(&s, input.file_id.clone()).await?;
+    if super::runtime::is_source(&file) && previous.as_ref() != Some(&input.file_id) {
+        return Err(ApiError::conflict(
+            "独立运行资源已绑定原游戏，请编辑现有游戏",
+        ));
+    }
     if !names.iter().any(|n| n == &input.entry) {
         return Err(ApiError::bad_request("所选入口不存在于游戏源文件中"));
     }

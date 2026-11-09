@@ -308,6 +308,23 @@ async fn library_metadata(
     let mut meta = serde_json::json!({"engine":g.engine,"entry":g.entry,"name":g.name,"key_config":g.key_config,"save_space":crate::modules::luneri::saves::save_space(user, &g.id),"legacy_save_space":format!("revaro-{space}"),"archive":format!("/p/{id}/archive"),"game_id":g.id.clone(),"cloud_saves":true,"save_api":format!("/api/library/games/{}/saves",g.id)});
     meta["content_version"] = serde_json::Value::String(resource_version(&f));
     meta["archive_size"] = serde_json::json!(f.size);
+    if super::runtime::is_source(&f) {
+        let source = super::runtime::read_source(s, &f).await?;
+        if let Some(space) = source.legacy_save_space {
+            meta["legacy_save_space"] = serde_json::json!(space);
+        }
+        meta["runtime_only"] = serde_json::json!(true);
+        meta["runtime_version"] = serde_json::json!(source.version);
+        meta["directory"] = serde_json::json!(true);
+        meta["archive"] = serde_json::Value::Null;
+        meta["archive_size"] = serde_json::json!(0);
+        meta["entries"] = serde_json::Value::Array(source.resources.into_iter().map(|r| {
+            let url = format!("/p/{id}/runtime/{}",r.object);
+            serde_json::json!({"path":r.path,"size":r.size,"packed":r.size,"offset":r.offset,"method":0,"crc":r.crc,"total":r.total,"etag":format!("\"{}\"",r.object),"url":url,"direct":true,
+                "runtime":{"url":url,"offset":r.offset,"total":r.total,"size":r.size,"sha256":r.sha256,"object":r.object}})
+        }).collect());
+        return Ok(meta);
+    }
     if f.kind == revaro_core::model::FileKind::Directory {
         let files = crate::modules::luneri::catalog::directory_files(s, f.id).await?;
         meta["directory"] = serde_json::Value::Bool(true);
@@ -337,6 +354,9 @@ async fn library_index(
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let mut meta = library_metadata(&s, id.clone(), &user).await?;
+    if meta["runtime_only"] == true {
+        return Ok(Json(meta));
+    }
     let (game, file) = super::catalog::lookup_short(&s, id.clone()).await?;
     let prepared = match super::runtime::manifest(&s, &game.id, &file).await {
         Ok(value) => value,
@@ -412,7 +432,7 @@ async fn library_runtime_object(
     }
     let object_file = s.store.open_object(&key).await.map_err(|error| {
         tracing::error!(%error,%key,"runtime object read failed");
-        ApiError::not_found("游戏运行资源不可用，回退原始资源")
+        ApiError::not_found("游戏运行资源不可用，请检查服务端运行对象")
     })?;
     crate::transfer::serve_reader(
         Box::new(object_file.file),
@@ -433,6 +453,11 @@ async fn library_archive(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let (_, file) = crate::modules::luneri::catalog::lookup_short(&s, id).await?;
+    if super::runtime::is_source(&file) {
+        return Err(ApiError::not_found(
+            "此游戏已替换为独立运行资源，不再提供 ZIP",
+        ));
+    }
     if file.kind != revaro_core::model::FileKind::File {
         return Err(ApiError::not_found("目录游戏通过资源接口读取"));
     }
@@ -532,6 +557,137 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         json(response).await
+    }
+
+    #[tokio::test]
+    async fn promoted_source_runs_without_zip_and_keeps_game_and_save_identity() {
+        let state = setup().await;
+        let bytes = b"scene-config";
+        let object = revaro_core::keys::sha256_hex(bytes);
+        let key = format!(
+            "galgame-runtime-v1/{}/{}",
+            revaro_core::keys::sha256_hex(b"promoted"),
+            object
+        );
+        state.store.put(&key, bytes).await.unwrap();
+        let source = serde_json::json!({"format":1,"engine":"siglus","source_version":"old-zip","version":"prepared-v1","legacy_save_space":"revaro-original",
+            "resources":[{"path":"Scene.pck","size":5,"sha256":revaro_core::keys::sha256_hex(b"scene"),"crc":crc32fast::hash(b"scene"),"object":object,"offset":0,"total":12},
+                         {"path":"Gameexe.dat","size":7,"sha256":revaro_core::keys::sha256_hex(b"-config"),"crc":crc32fast::hash(b"-config"),"object":object,"offset":5,"total":12}]}).to_string();
+        let hash = revaro_core::keys::sha256_hex(source.as_bytes());
+        state
+            .store
+            .put("promoted-manifest", source.as_bytes())
+            .await
+            .unwrap();
+        state.db.call(move |c| {
+            c.execute("INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) VALUES('promoted','game1','Promoted','siglus','Scene.pck','2026-01-01T00:00:00Z','Promoted')", [])?;
+            c.execute("INSERT INTO game_runtimes(game_id,status,manifest,updated_at) VALUES('promoted','ready','corrupt disposable cache','2026-01-01T00:00:00Z')", [])?;
+            c.execute("INSERT INTO game_runtime_objects(game_id,object_key) VALUES('promoted',?1)", [key])?;
+            c.execute("INSERT INTO game_saves(game_id,owner,path,object_key,size,etag,content_hash,revision,created_at,updated_at) VALUES('promoted','admin','save/slot','private-slot',4,'keep','keep',7,'now','now')", [])?;
+            c.execute("UPDATE files SET name='game1.rvgame',object_key='promoted-manifest',mime_type=?1,content_hash=?2,size=?3 WHERE id='game1'", rusqlite::params![super::super::runtime::SOURCE_MIME, hash, source.len() as i64])?;
+            Ok(())
+        }).await.unwrap();
+        state.store.delete("game1").await.unwrap();
+        let cookie = Some("revaro_session=game-test-session");
+        let index =
+            json(request(&state, "GET", "/p/Promoted/index", None, cookie, None).await).await;
+        assert_eq!(index["runtime_only"], true);
+        assert_eq!(index["legacy_save_space"], "revaro-original");
+        assert_eq!(index["cloud_saves"], true);
+        assert_eq!(index["game_id"], "promoted");
+        assert_eq!(index["archive"], serde_json::Value::Null);
+        assert_eq!(index["entries"].as_array().unwrap().len(), 2);
+        assert!(index["entries"][0].get("fallback").is_none());
+        let url = index["entries"][1]["url"].as_str().unwrap();
+        let resource = request(&state, "GET", url, None, cookie, Some("bytes=5-11")).await;
+        assert_eq!(resource.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resource.headers()[header::CONTENT_RANGE], "bytes 5-11/12");
+        assert_eq!(
+            &resource.into_body().collect().await.unwrap().to_bytes()[..],
+            b"-config"
+        );
+        assert_eq!(
+            request(&state, "GET", url, None, None, Some("bytes=0-4"))
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            request(
+                &state,
+                "GET",
+                "/p/Promoted/archive",
+                None,
+                cookie,
+                Some("bytes=0-4")
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            request(
+                &state,
+                "POST",
+                "/api/library/games/promoted/runtime",
+                None,
+                cookie,
+                None
+            )
+            .await
+            .status(),
+            StatusCode::CONFLICT
+        );
+        let source_info = json(
+            request(
+                &state,
+                "GET",
+                "/api/library/games/source/game1",
+                None,
+                cookie,
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert!(
+            source_info["entries"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("Scene.pck"))
+        );
+        state
+            .db
+            .call(|c| {
+                assert_eq!(
+                    c.query_row(
+                        "SELECT revision FROM game_saves WHERE game_id='promoted'",
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )?,
+                    7
+                );
+                assert_eq!(
+                    c.query_row("SELECT file_id FROM games WHERE id='promoted'", [], |r| {
+                        r.get::<_, String>(0)
+                    })?,
+                    "game1"
+                );
+                Ok(())
+            })
+            .await
+            .unwrap();
+        state
+            .store
+            .put("promoted-manifest", b"broken")
+            .await
+            .unwrap();
+        assert_eq!(
+            request(&state, "GET", "/p/Promoted/index", None, cookie, None)
+                .await
+                .status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[tokio::test]
