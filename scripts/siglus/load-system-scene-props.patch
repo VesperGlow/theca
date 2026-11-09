@@ -1,0 +1,195 @@
+diff --git a/crates/siglus_scene_vm/src/runtime/mod.rs b/crates/siglus_scene_vm/src/runtime/mod.rs
+index fa9d7f8..4033350 100644
+--- a/crates/siglus_scene_vm/src/runtime/mod.rs
++++ b/crates/siglus_scene_vm/src/runtime/mod.rs
+@@ -31,7 +31,7 @@ pub(crate) mod wipe_mask;
+ use crate::runtime::forms::codes::syscom_op;
+ use crate::runtime::forms::pcmevent as pcmevent_form;
+ use crate::runtime::forms::syscom as syscom_form;
+-use scene_metadata::SceneMetadata;
++pub(crate) use scene_metadata::SceneMetadata;
+ 
+ use crate::runtime::globals::{HashMap, HashSet};
+ use anyhow::{Result, anyhow};
+@@ -455,7 +455,7 @@ pub struct CommandContext {
+ 
+     /// Scene names/read-flag shapes derived from the resident Scene.pck.
+     /// Replaced when the active append changes, like tnm_reload_scene_pck().
+-    scene_metadata: RefCell<Option<(String, Arc<SceneMetadata>)>>,
++    pub(crate) scene_metadata: RefCell<Option<(String, Arc<SceneMetadata>)>>,
+ 
+     /// Value stack used by form handlers to return results.
+     pub stack: Vec<Value>,
+diff --git a/crates/siglus_scene_vm/src/vm.rs b/crates/siglus_scene_vm/src/vm.rs
+index 576dc00..d47faac 100644
+--- a/crates/siglus_scene_vm/src/vm.rs
++++ b/crates/siglus_scene_vm/src/vm.rs
+@@ -282,7 +282,7 @@ struct CallFrame {
+     str_args: Vec<String>,
+ }
+ 
+-#[derive(Debug, Clone)]
++#[derive(Debug, Clone, Default)]
+ struct UserPropCell {
+     form: i32,
+     int_value: i32,
+@@ -1084,6 +1084,40 @@ impl<'a> SceneVm<'a> {
+         self.current_scene_name.as_deref()
+     }
+ 
++    pub fn is_system_scene_name(name: &str) -> bool {
++        name.starts_with('_')
++    }
++
++    pub fn is_system_scene_no(&self, scene_no: usize) -> bool {
++        if let Some(pck) = self.scene_pck_cache.as_ref() {
++            if let Some(name) = pck.find_scene_name(scene_no) {
++                return Self::is_system_scene_name(name);
++            }
++        }
++        if let Ok(meta) = self.ctx.scene_metadata() {
++            if let Some((name, _)) = meta.rows.get(scene_no) {
++                return Self::is_system_scene_name(name);
++            }
++        }
++        false
++    }
++
++    pub(crate) fn drop_stale_scenes_for_load(&mut self) {
++        self.stash_current_scene_user_props();
++        let stale_scenes: Vec<usize> = self
++            .scene_user_props
++            .keys()
++            .copied()
++            .filter(|&s_no| !self.is_system_scene_no(s_no))
++            .collect();
++        for s_no in stale_scenes {
++            self.scene_user_props.remove(&s_no);
++        }
++        let shared_count = self.shared_user_prop_count();
++        if shared_count <= u16::MAX as usize {
++            let _ = self.user_props.split_off(&(shared_count as u16));
++        }
++    }
+     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+     pub fn browser_resource_paths(&self, names: &[String]) -> Vec<String> {
+         let project = self.ctx.images.project_dir();
+@@ -12689,7 +12723,7 @@ impl<'a> SceneVm<'a> {
+         // own context; without this, when the loaded scene eventually issues a
+         // RETURN we'd pop back into the orphaned save/load menu excall frame.
+         self.scene_stack.clear();
+-        self.scene_user_props.clear();
++        self.drop_stale_scenes_for_load();
+         self.sel_point_stack.clear();
+         self.save_point = None;
+         self.ctx.local_save_snapshot = None;
+@@ -12751,6 +12785,9 @@ impl<'a> SceneVm<'a> {
+         self.ctx.current_scene_no = self.current_scene_no.map(|v| v as i64);
+         self.ctx.current_scene_name = self.current_scene_name.clone();
+         self.ctx.current_line_no = self.current_line_no as i64;
++        if let Some(target_scene_no) = self.current_scene_no {
++            self.activate_scene_user_prop_scope(target_scene_no);
++        }
+         self.ctx.wait = runtime::wait::VmWait::default();
+         self.halted = false;
+         self.delayed_ret_form = None;
+@@ -14866,6 +14903,99 @@ mod command_dispatch_tests {
+         assert_eq!(restored.ctx.globals.script.font_shadow, 2);
+     }
+ 
++    #[test]
++    fn load_local_retains_system_scene_user_props_and_drops_stale_story_props() {
++        use crate::runtime::SceneMetadata;
++        use std::sync::Arc;
++
++        let mut vm = test_vm();
++        assert!(SceneVm::is_system_scene_name("_sys_bs"));
++        assert!(SceneVm::is_system_scene_name("__app"));
++        assert!(!SceneVm::is_system_scene_name("00_prologue"));
++        assert!(!SceneVm::is_system_scene_name("main_scene"));
++
++        let meta = Arc::new(SceneMetadata::from_rows(vec![
++            ("__sys_bs".into(), 0),
++            ("00_prologue".into(), 0),
++        ]));
++        vm.ctx.scene_metadata.replace(Some((String::new(), meta)));
++        assert!(vm.is_system_scene_no(0));
++        assert!(!vm.is_system_scene_no(1));
++
++        let mut sys_props = std::collections::BTreeMap::new();
++        sys_props.insert(
++            17,
++            UserPropCell {
++                int_value: 960,
++                ..Default::default()
++            },
++        );
++        vm.scene_user_props.insert(0, sys_props);
++
++        let mut story_props = std::collections::BTreeMap::new();
++        story_props.insert(
++            20,
++            UserPropCell {
++                int_value: 1234,
++                ..Default::default()
++            },
++        );
++        vm.scene_user_props.insert(1, story_props);
++
++        vm.drop_stale_scenes_for_load();
++
++        // System scene properties must remain intact
++        assert!(vm.scene_user_props.contains_key(&0));
++        assert_eq!(vm.scene_user_props[&0][&17].int_value, 960);
++
++        // Story scene properties must be dropped to avoid leaking stale run state
++        assert!(!vm.scene_user_props.contains_key(&1));
++    }
++
++    #[test]
++    #[ignore = "requires external kinkoi game assets and real save"]
++    fn verify_kinkoi_real_save_portrait_position() {
++        let game_dir = std::path::PathBuf::from("/tmp/kinkoi-game");
++        let save_path = std::path::PathBuf::from("/tmp/kinkoi_saves/0000.sav");
++        if !game_dir.join("Scene.pck").exists() || !save_path.exists() {
++            eprintln!("Kinkoi game assets or save not found, skipping real save test");
++            return;
++        }
++        let chunk = Box::leak(empty_scene_chunk().into_boxed_slice());
++        let stream = SceneStream::new(chunk).expect("empty scene stream");
++        let mut vm = SceneVm::new(stream, CommandContext::new(game_dir));
++        vm.ensure_scene_pck_cache().expect("pck cache");
++
++        // Scene 35 is __sys_bs in Scene.pck
++        let sys_bs_no = 35;
++        let mut bs_props = std::collections::BTreeMap::new();
++        bs_props.insert(
++            17,
++            UserPropCell {
++                form: 0,
++                int_value: 0,
++                str_value: String::new(),
++                element: Vec::new(),
++                int_list: vec![960],
++                str_list: Vec::new(),
++                list_items: Vec::new(),
++            },
++        );
++        vm.scene_user_props.insert(sys_bs_no, bs_props);
++
++        let (_header, env) = crate::original_save::read_local_save_file(&save_path).unwrap();
++        vm.ctx.globals.syscom.inner_save_streams.insert(0, env.local_stream);
++        vm.perform_runtime_load_request(crate::runtime::RuntimeLoadRequest {
++            kind: crate::runtime::RuntimeSaveKind::Inner,
++            index: 0,
++        })
++        .expect("perform load");
++
++        // System scene properties must remain intact after load
++        assert!(vm.scene_user_props.contains_key(&sys_bs_no));
++        assert_eq!(vm.scene_user_props[&sys_bs_no][&17].int_list[0], 960);
++    }
++
+     #[test]
+     fn early_object_record_preserves_animation_and_next_record_boundary() {
+         use crate::original_save::OriginalStreamReader;
