@@ -1,5 +1,11 @@
 // Adapted from Kirikiroid2 Web 2028cbcc; see SOURCE.md and ENGINE-LICENSE.txt.
 var statusElement = document.getElementById('status');
+// Optional diagnostics for local performance verification. It is passive and
+// never participates in engine startup or resource readiness.
+window.krkrResourceState = function () {
+    try { return window.VLFS?.stats?.() || null; }
+    catch (error) { console.warn('[krkr diagnostics] state failed', error); return null; }
+};
         var progressFill = document.getElementById('progress-fill');
         var loadingOverlay = document.getElementById('loading');
         var filePicker = document.getElementById('file-picker');

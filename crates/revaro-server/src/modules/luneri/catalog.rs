@@ -295,7 +295,7 @@ async fn save(
         tx.commit().map_err(db)?;
         Ok(Json(result))
     }).await?;
-    if result.0.engine == "siglus"
+    if matches!(result.0.engine.as_str(), "siglus" | "kirikiri2")
         && super::runtime::manifest(&s, &id, &file)
             .await
             .unwrap_or(None)

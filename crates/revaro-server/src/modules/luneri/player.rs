@@ -315,9 +315,11 @@ async fn library_metadata(
         }
         meta["runtime_only"] = serde_json::json!(true);
         meta["runtime_version"] = serde_json::json!(source.version);
-        meta["startup"] = serde_json::json!(super::runtime::startup_paths(&source, &g.entry));
-        meta["startup_scene"] =
-            serde_json::json!(super::runtime::startup_scene_paths(&source, &g.entry));
+        if g.engine == "siglus" {
+            meta["startup"] = serde_json::json!(super::runtime::startup_paths(&source, &g.entry));
+            meta["startup_scene"] =
+                serde_json::json!(super::runtime::startup_scene_paths(&source, &g.entry));
+        }
         meta["directory"] = serde_json::json!(true);
         meta["archive"] = serde_json::Value::Null;
         meta["archive_size"] = serde_json::json!(0);

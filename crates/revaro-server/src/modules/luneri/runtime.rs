@@ -182,7 +182,7 @@ pub(crate) async fn read_source(s: &AppState, file: &File) -> Result<Manifest, A
         return Err(failure("游戏运行索引校验失败"));
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(failure)?;
-    if manifest.format != FORMAT || manifest.engine != "siglus" {
+    if manifest.format != FORMAT || !matches!(manifest.engine.as_str(), "siglus" | "kirikiri2") {
         return Err(failure("不支持的游戏运行资源格式"));
     }
     validate_directory_names(
@@ -267,9 +267,9 @@ async fn requeue(
     if is_source(&file) {
         return Err(ApiError::conflict("游戏已使用独立运行资源，无需重新解压"));
     }
-    if game.engine != "siglus" {
+    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2") {
         return Err(ApiError::bad_request(
-            "当前预处理版本仅支持 Siglus；其他引擎继续使用原路径",
+            "当前预处理版本仅支持 Siglus/KiriKiri2；其他引擎继续使用原路径",
         ));
     }
     enqueue(&s, &id).await?;
@@ -457,8 +457,8 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
     let (game, file) = super::catalog::lookup(s, id.to_owned())
         .await
         .map_err(|e| e.to_string())?;
-    if game.engine != "siglus" {
-        return Err("此版本仅预处理 Siglus".into());
+    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2") {
+        return Err("此版本仅预处理 Siglus/KiriKiri2".into());
     }
     if is_source(&file) {
         return Err("独立运行资源不能作为压缩包重新预处理".into());

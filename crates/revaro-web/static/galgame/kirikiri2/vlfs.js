@@ -195,6 +195,10 @@
         _opfsSessionName: null,
         _statsHit: 0,
         _statsMiss: 0,
+        _prefetchQueue: [],
+        _prefetchSeen: new Set(),
+        _prefetchTimer: null,
+        _diagnostics: { reads: 0, bytes: 0, prefetchQueued: 0, prefetchHit: 0, phases: [] },
         // 写关闭钩子：shell.html 赋值，做 IDB write-through + MEMFS 小文件镜像
         onWriteClose: null,
         // 删除钩子：WebDAV 可选存档同步使用；默认无外部副作用。
@@ -1001,6 +1005,7 @@
             if (f.pos >= e.size) return new Uint8Array(0);
             var n = Math.min(len, e.size - f.pos);
             var out;
+            var started = performance.now();
             if (e.kind === 'overlay') {
                 out = e.data.subarray(f.pos, f.pos + n);
             } else if (n >= DIRECT_READ_THRESHOLD) {
@@ -1020,7 +1025,51 @@
                 this._assembleFromBlocks(e, f.pos, out, blocks);
             }
             f.pos += n;
+            this._diagnostics.reads++;
+            this._diagnostics.bytes += n;
+            this._diagnostics.phases.push({ stage: 'resource-read', path: f.path,
+                bytes: n, ms: performance.now() - started, source: e.kind });
+            if (this._diagnostics.phases.length > 256) this._diagnostics.phases.shift();
+            if (e.kind !== 'overlay' && /\.(?:ks|tjs|txt)$/i.test(f.path))
+                this._scheduleScriptPrefetch(f.path, out);
             return out;
+        },
+
+        // Parse only references actually present in scripts already executed by
+        // the VM. This keeps prediction tied to script flow instead of adjacent
+        // filenames. Work is idle-only and shares the normal bounded block LRU.
+        _scheduleScriptPrefetch(scriptPath, bytes) {
+            var text;
+            try { text = new TextDecoder().decode(bytes); } catch (_) { return; }
+            var matches = text.match(/(?:storage|bgimage|layer|freeimage|sound|wave|movie)\s*=\s*["']([^"']+)["']/gi) || [];
+            var base = scriptPath.substring(0, scriptPath.lastIndexOf('/') + 1);
+            for (var i = 0; i < matches.length; i++) {
+                var match = matches[i].match(/["']([^"']+)["']$/);
+                if (!match) continue;
+                var candidate = normPath('/' + match[1].replace(/^\.?\//, ''));
+                var resolved = this.resolveCase(candidate) ||
+                    this.resolveCase(normPath('/' + base + match[1]));
+                if (!resolved || this._prefetchSeen.has(resolved)) continue;
+                this._prefetchSeen.add(resolved);
+                this._prefetchQueue.push(resolved);
+                this._diagnostics.prefetchQueued++;
+            }
+            if (this._prefetchQueue.length && !this._prefetchTimer) {
+                var self = this;
+                this._prefetchTimer = setTimeout(function pump() {
+                    self._prefetchTimer = null;
+                    if (document.hidden || !self._prefetchQueue.length) return;
+                    var path = self._prefetchQueue.shift();
+                    var entry = self._entries.get(path);
+                    if (entry && entry.size > 0) self._ensureBlock(entry, 0).then(function() {
+                        self._diagnostics.prefetchHit++;
+                    }).catch(function(error) {
+                        console.warn('[vlfs] script prefetch bypass:', path, error);
+                    }).finally(function() {
+                        if (self._prefetchQueue.length) self._prefetchTimer = setTimeout(pump, 120);
+                    });
+                }, 120);
+            }
         },
 
         // ---------- 内部：块缓存与数据源 ----------
@@ -1314,7 +1363,9 @@
             return {
                 entries: this._entries.size,
                 blockCacheBytes: this._blockCacheBytes,
-                hit: this._statsHit, miss: this._statsMiss
+                hit: this._statsHit, miss: this._statsMiss,
+                diagnostics: { ...this._diagnostics,
+                    phases: this._diagnostics.phases.slice() }
             };
         }
     };
