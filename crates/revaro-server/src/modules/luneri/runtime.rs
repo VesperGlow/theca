@@ -95,6 +95,81 @@ pub(crate) struct Manifest {
     pub legacy_save_space: Option<String>,
 }
 
+/// The engine reads the selected configuration and scene container before it
+/// can execute any game script. This plan never includes alternate language
+/// containers or guesses scene images from neighbouring filenames.
+pub(crate) fn startup_paths(manifest: &Manifest, entry: &str) -> Vec<String> {
+    let config = if entry.eq_ignore_ascii_case("scene.chs") {
+        "gameexe.chs"
+    } else if entry.eq_ignore_ascii_case("Scene.pck") {
+        "Gameexe.dat"
+    } else {
+        return Vec::new();
+    };
+    [config, entry]
+        .into_iter()
+        .filter_map(|candidate| {
+            manifest
+                .resources
+                .iter()
+                .find(|resource| resource.path.eq_ignore_ascii_case(candidate))
+                .map(|resource| resource.path.clone())
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct StartupProfile {
+    entry_sha256: String,
+    config_sha256: String,
+    paths: Vec<String>,
+}
+
+/// Version-bound startup references observed in the three benchmark games.
+/// Unknown/changed scripts get only the mandatory boot plan above. Never
+/// infer resources from neighbouring names or rewrite the game's objects.
+pub(crate) fn startup_scene_paths(manifest: &Manifest, entry: &str) -> Vec<String> {
+    static PROFILES: std::sync::OnceLock<Vec<StartupProfile>> = std::sync::OnceLock::new();
+    let profiles = PROFILES.get_or_init(|| {
+        serde_json::from_str(include_str!("siglus-startup.json")).unwrap_or_default()
+    });
+    let boot = startup_paths(manifest, entry);
+    if boot.len() != 2 {
+        return Vec::new();
+    }
+    let hash = |path: &str| {
+        manifest
+            .resources
+            .iter()
+            .find(|resource| resource.path.eq_ignore_ascii_case(path))
+            .map(|resource| resource.sha256.as_str())
+            .unwrap_or_default()
+    };
+    let Some(profile) = profiles
+        .iter()
+        .find(|p| p.entry_sha256 == hash(&boot[1]) && p.config_sha256 == hash(&boot[0]))
+    else {
+        return Vec::new();
+    };
+    let mut bytes = 0;
+    profile
+        .paths
+        .iter()
+        .filter_map(|path| {
+            let resource = manifest
+                .resources
+                .iter()
+                .find(|r| r.path.eq_ignore_ascii_case(path))?;
+            if resource.size > 8 << 20 || bytes + resource.size > 8 << 20 {
+                return None;
+            }
+            bytes += resource.size;
+            Some(resource.path.clone())
+        })
+        .take(64)
+        .collect()
+}
+
 // A promoted source is authoritative, not a disposable cache. Its file hash
 // binds the manifest; it must never try to reopen the retired ZIP.
 pub(crate) async fn read_source(s: &AppState, file: &File) -> Result<Manifest, ApiError> {
@@ -671,6 +746,68 @@ impl Builder<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn startup_manifest() -> Manifest {
+        Manifest {
+            format: FORMAT,
+            engine: "siglus".into(),
+            source_version: "source".into(),
+            version: "version".into(),
+            resources: Vec::new(),
+            legacy_save_space: None,
+        }
+    }
+    fn boot_resource(path: &str, hash: &str) -> Resource {
+        Resource {
+            path: path.into(),
+            size: 3,
+            sha256: hash.into(),
+            crc: 0,
+            object: "object".into(),
+            offset: 0,
+            total: 3,
+        }
+    }
+    #[test]
+    fn startup_uses_only_selected_existing_boot_files() {
+        let mut manifest = startup_manifest();
+        for path in ["gameexe.chs", "SCENE.CHS", "Gameexe.dat", "Scene.pck"] {
+            manifest.resources.push(boot_resource(path, "hash"));
+        }
+        assert_eq!(
+            startup_paths(&manifest, "scene.chs"),
+            ["gameexe.chs", "SCENE.CHS"]
+        );
+        assert_eq!(
+            startup_paths(&manifest, "Scene.pck"),
+            ["Gameexe.dat", "Scene.pck"]
+        );
+        manifest.resources.retain(|r| r.path != "gameexe.chs");
+        assert_eq!(startup_paths(&manifest, "scene.chs"), ["SCENE.CHS"]);
+        assert!(startup_paths(&manifest, "unknown.pck").is_empty());
+    }
+    #[test]
+    fn startup_profile_requires_both_script_hashes_and_bounded_existing_resources() {
+        let profiles: Vec<StartupProfile> =
+            serde_json::from_str(include_str!("siglus-startup.json")).unwrap();
+        let profile = &profiles[0];
+        let mut manifest = startup_manifest();
+        manifest.resources = vec![
+            boot_resource("scene.chs", &profile.entry_sha256),
+            boot_resource("gameexe.chs", &profile.config_sha256),
+            boot_resource(&profile.paths[0], "image"),
+            boot_resource(&profile.paths[1], "image"),
+        ];
+        manifest.resources[3].size = 9 << 20;
+        assert_eq!(
+            startup_scene_paths(&manifest, "scene.chs"),
+            [profile.paths[0].clone()]
+        );
+        manifest.resources[0].sha256 = "changed".into();
+        assert!(startup_scene_paths(&manifest, "scene.chs").is_empty());
+        manifest.resources[0].sha256 = profile.entry_sha256.clone();
+        manifest.resources[1].sha256 = "changed".into();
+        assert!(startup_scene_paths(&manifest, "scene.chs").is_empty());
+    }
     #[test]
     fn paths_are_unambiguous_and_confined() {
         assert_eq!(

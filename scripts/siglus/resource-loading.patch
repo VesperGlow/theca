@@ -1,7 +1,23 @@
 diff --git a/crates/siglus_scene_vm/src/host.rs b/crates/siglus_scene_vm/src/host.rs
 --- a/crates/siglus_scene_vm/src/host.rs
 +++ b/crates/siglus_scene_vm/src/host.rs
-@@ -592,6 +592,8 @@
+@@ -587,11 +587,24 @@
+         if self.script_needs_pump || self.vm.ctx.wait.needs_runtime_poll() {
+             #[cfg(target_os = "vita")]
+             let start = Instant::now();
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            let script_started = crate::browser_resources::clock();
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            let previous_scene = self.vm.current_scene_name().map(str::to_owned);
+             self.pump_vm()?;
++            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
++            {
++                crate::browser_resources::timing("wasm-script-inclusive", script_started);
++                if previous_scene.as_deref() != self.vm.current_scene_name() {
++                    crate::browser_resources::scene(self.vm.current_scene_name(), script_started);
++                }
++            }
+             #[cfg(target_os = "vita")]
              crate::render::vita_stats::phase(crate::render::vita_stats::PUMP, start);
          }
          self.redraw()?;
@@ -206,7 +222,7 @@ diff --git a/crates/siglus_scene_vm/src/browser_resources.rs b/crates/siglus_sce
 new file mode 100644
 --- /dev/null
 +++ b/crates/siglus_scene_vm/src/browser_resources.rs
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,47 @@
 +//! Read-only browser hints. This bridge cannot suspend the VM or alter images/rendering.
 +#![cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 +use wasm_bindgen::{JsCast, prelude::*};
@@ -243,5 +259,14 @@ new file mode 100644
 +    if let Some(callback) = function("siglusPrefetchResources") {
 +        let value = serde_json::json!({"scene":scene,"pc":pc,"paths":paths});
 +        let _ = callback.call1(&JsValue::UNDEFINED, &JsValue::from_str(&value.to_string()));
++    }
++}
++pub fn scene(name: Option<&str>, started: f64) {
++    if let Some(callback) = function("siglusSceneTiming") {
++        let _ = callback.call2(
++            &JsValue::UNDEFINED,
++            &JsValue::from_str(name.unwrap_or("")),
++            &JsValue::from_f64(started),
++        );
 +    }
 +}

@@ -153,6 +153,7 @@ export function createResourceIO({ archiveUrl, perf, retain, lookup }) {
         read(file) { if (background?.file.path !== file.path) background?.controller.abort(); return read(file); },
         prefetch: file => read(file, true),
         cancel(except) { if (background?.file.path !== except?.path) background?.controller.abort(); },
+        cancelRead(file) { pending.get(file.path)?.controller.abort(); },
         async start(meta) {
             if (flags.get('cache') === 'off') return;
             try {

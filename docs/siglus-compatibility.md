@@ -199,3 +199,23 @@ Noto CJK 的 em 为 1000、升部减降部为 1448；直接沿用字号会把补
 - 从新开局通过开场 OMV 到达 `a共通_0531` line 170 的“…这一带，看起来变化非常大啊。”，对白逐字一致，“这、带、变”均有实际字形。40px 探测下补字宽 37–38px、高 37–38px，相邻普通汉字宽 35–38px、高 35–37px，advance 都为 40px。实际画面也已检查；新建第二个本地存档槽后读回，恢复同句对白，正文、字号及基线正常，浏览器和引擎错误为空。
 
 这次验证未覆盖完整路线及 Windows Edge；本机 Firefox 测试因缺少浏览器程序未能启动。测试记录和截图保存在忽略的 `data/galgame-local/font-audit/`，不包含在提交中。
+
+## Edge 性能对照（候选优化默认关闭）
+
+`diagnostics=1` 输出各阶段 p50/p95、帧间隔、超过 50 ms 的卡顿、最长卡顿和缓存计数。`runtime-network-wait` 为同步运行资源网络等待，`runtime-byte-copy` 为字节复制，`image-decode-main` 为 G00 解码，`engine-start-inclusive` 为引擎启动调用，`wasm-script-inclusive` 为脚本泵（包含其中的 I/O/解码，不能与它们相加），`engine-render` 为引擎渲染。WebGL2 在扩展可用时额外报告 `texture-upload-gpu`；无扩展、计时失效或软件后端不会伪造 GPU 数据。`first-frame` 代表提交，`first-compositor-opportunity`/`scene-to-compositor-opportunity` 代表后续合成机会，实际画面仍以截图与正常剧情推进验收。
+
+`tuning=on` 单独启用本轮候选：仅预读选定的启动配置/脚本容器（最多两个、24 MiB，不等待它们才启动）、首帧后使用脚本版本绑定的启动引用清单、Worker 复用不超过 1 MiB 的完整校验资源块（8 MiB LRU），以及内存命中时保留已在进行的预取。实时 VM 引用优先于启动清单；换场景取消的旧任务不得重新入队。保留原有单任务、24 MiB 队列、交互暂停和前台缺失时抢占。不开启 `tuning` 时继续使用既有加载策略。未取得 Windows 实机收益证据前，不默认启用，也未调整纹理生命周期、预热或画面提交。
+
+在 Windows 项目目录执行一次 `cd tests/e2e; npm ci; cd ../..` 后，用本机 Microsoft Edge 进行对照：
+
+```powershell
+$credential = Get-Credential
+.\scripts\siglus\windows-runtime-acceptance.ps1 `
+  -Url "https://0d00.0721.ing/p/i4BIx4lwze" `
+  -Username $credential.UserName -Password ($credential.GetNetworkCredential().Password) `
+  -Runs 5
+```
+
+脚本自动查找 Edge，以可见窗口交替运行默认/候选模式和冷/热资源缓存，并按首轮记录的实际脚本场景/行号对齐终点；默认为测试浏览器替换本检出的 Siglus 文件及等价启动元数据，可直接测试候选代码，无需部署。`-DeployedAssets` 则完全使用目标入口的已部署文件。默认窗口为 1280×720，可用 `-Width`/`-Height` 指定实际游玩尺寸。正式云存档隔离，游戏资源只按实际使用读取，不下载整部游戏。另两款基准入口为 `/p/hOpKZeKuA0`（爱因斯坦携爱敬上）、`/p/hOpKZf25I5`（金辉恋曲四重奏）。
+
+`tests/e2e/test-results/` 保存真实首帧/连续剧情截图、逐次诊断 JSON 和 `siglus-performance-summary.json`。比较各游戏相同脚本路径的启动、切换、p95、最长卡顿和命中率，出现回退时保持候选关闭。冷指新浏览器上下文，热指同上下文持久资源缓存；测试响应替换会关闭浏览器 HTTP 缓存，不能把这组数据称为完整浏览器热缓存测试。另用正常 Edge 游玩并在控制台调用 `siglusExportDiagnostics()` 核对 HTTP 缓存与交互体验。首屏截图计时是采样上界，少量启动样本的 p95 接近最大值，不能据此推断稳定收益。开发机软件渲染仅用于功能回归，不能代替 Windows GPU 测量。

@@ -33,3 +33,28 @@ test('resource worker reads binary ranges, inflates and rejects corrupt bytes', 
   expect(results).toEqual([{ id: 1, error: undefined, text: 'abc' }, { id: 2, error: undefined, text: 'abc' }, { id: 3, error: 'Background resource size/CRC mismatch', text: undefined }, { id: 4, error: undefined, text: 'abc' }])
   expect(ranges).toEqual(['bytes=7-9', 'bytes=7-11', 'bytes=7-9', 'bytes=7-9'])
 })
+
+test('isolated acceptance responses allow a real Worker to initialize', async ({ page }) => {
+  const policy = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' }
+  await page.route('**/isolated-worker-check', route => route.fulfill({ contentType: 'text/html', headers: policy, body: '<!doctype html>' }))
+  const { resolve } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const root = fileURLToPath(new URL('../..', import.meta.url))
+  await page.route('**/galgame/siglus/**', route => {
+    const path = new URL(route.request().url()).pathname.split('/galgame/siglus/')[1]
+    return route.fulfill({ path: resolve(root, 'crates/revaro-web/static/galgame/siglus', path), headers: policy, contentType: 'text/javascript' })
+  })
+  await page.goto('/isolated-worker-check')
+  const result = await page.evaluate(async () => {
+    const worker = new Worker('/galgame/siglus/resource-worker.js')
+    try {
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Worker did not initialize')), 5000)
+        worker.onerror = event => { clearTimeout(timer); reject(Error(event.message || 'Worker failed')) }
+        worker.onmessage = ({ data }) => { clearTimeout(timer); resolve({ isolated: crossOriginIsolated, ...data }) }
+        worker.postMessage({ type: 'configure', id: 1, cacheEnabled: false })
+      })
+    } finally { worker.terminate() }
+  })
+  expect(result).toEqual({ isolated: true, id: 1, stats: undefined })
+})

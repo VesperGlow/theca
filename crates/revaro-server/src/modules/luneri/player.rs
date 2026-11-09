@@ -310,11 +310,14 @@ async fn library_metadata(
     meta["archive_size"] = serde_json::json!(f.size);
     if super::runtime::is_source(&f) {
         let source = super::runtime::read_source(s, &f).await?;
-        if let Some(space) = source.legacy_save_space {
+        if let Some(ref space) = source.legacy_save_space {
             meta["legacy_save_space"] = serde_json::json!(space);
         }
         meta["runtime_only"] = serde_json::json!(true);
         meta["runtime_version"] = serde_json::json!(source.version);
+        meta["startup"] = serde_json::json!(super::runtime::startup_paths(&source, &g.entry));
+        meta["startup_scene"] =
+            serde_json::json!(super::runtime::startup_scene_paths(&source, &g.entry));
         meta["directory"] = serde_json::json!(true);
         meta["archive"] = serde_json::Value::Null;
         meta["archive_size"] = serde_json::json!(0);
@@ -381,6 +384,9 @@ async fn library_index(
     }
     if let Some(prepared) = prepared {
         meta["runtime_version"] = serde_json::json!(prepared.version);
+        meta["startup"] = serde_json::json!(super::runtime::startup_paths(&prepared, &game.entry));
+        meta["startup_scene"] =
+            serde_json::json!(super::runtime::startup_scene_paths(&prepared, &game.entry));
         let entries = meta["entries"].as_array_mut().unwrap();
         for resource in prepared.resources {
             let derived = serde_json::json!({"url":format!("/p/{id}/runtime/{}",resource.object),"offset":resource.offset,"total":resource.total,"size":resource.size,"sha256":resource.sha256,"object":resource.object});

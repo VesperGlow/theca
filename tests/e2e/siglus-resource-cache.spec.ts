@@ -133,7 +133,7 @@ test('script scheduler starts after presentation, deduplicates aliases and yield
   expect(await page.evaluate(() => (window as any).scheduler.snapshot().queued)).toBe(0)
 })
 
-test('cached index races the authorized network path and never bypasses revocation or save storage', async ({ page }) => {
+test('authorized index remains required and cache never bypasses revocation or save storage', async ({ page }) => {
   const html = await (await page.request.get('/galgame/siglus/index.html')).body()
   await page.route(/\/g\/pipeline-ui(?:\?.*)?$/, route => route.fulfill({ contentType: 'text/html', body: html }))
   await page.route('**/galgame/siglus/renderer.js', route => route.fulfill({ contentType: 'text/javascript', body: "export async function selectRenderer(){return {backend:'gl'}}" }))
@@ -165,11 +165,79 @@ test('cached index races the authorized network path and never bypasses revocati
   })).toBe(true)
   delayIndex = true
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
+  expect(await page.evaluate(() => (window as any).__resourceValue)).toBeUndefined()
   release()
-  expect(await page.evaluate(() => (window as any).siglusDiagnostics().totals['index-cache-hit'].count)).toBe(1)
+  await page.waitForFunction(() => (window as any).__resourceValue === 'abc')
   expect(await page.evaluate(() => [...(window as any).siglusReadFile('savedata/check.sav')])).toEqual([7,8,9])
   authorized = false
   await page.reload()
   await expect(page.getByRole('alert')).toContainText('403')
+})
+
+test('candidate small blocks share one verified transfer and recover invalid persistent data', async ({ page }) => {
+  await harness(page)
+  const { createHash } = await import('node:crypto')
+  const block = Buffer.from('abcDEF'), object = createHash('sha256').update(block).digest('hex')
+  let requests = 0, corrupt = false
+  await page.route('**/runtime-small-block', route => {
+    requests++
+    expect(route.request().headers().range).toBe('bytes=0-5')
+    expect(route.request().headers()['if-match']).toBe(`"${object}"`)
+    return route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-5/6', etag: `"${object}"` }, body: corrupt ? Buffer.from('broken') : block })
+  })
+  const task = { url: new URL('/runtime-small-block', page.url()).href, object, offset: 0, packed: 3, size: 3, method: 0, total: 6, crc: crc(Buffer.from('abc')) }
+  await call(page, { type: 'configure', cacheEnabled: false })
+  const first = await call(page, task)
+  expect(Object.values(first.bytes)).toEqual([...Buffer.from('abc')])
+  expect(first.source).toBe('network')
+  const second = await call(page, { ...task, offset: 3, crc: crc(Buffer.from('DEF')) })
+  expect(second.source).toBe('block-memory')
+  expect(Object.values(second.bytes)).toEqual([...Buffer.from('DEF')])
+  expect(requests).toBe(1)
+  await call(page, { type: 'configure', game: 'blocks', version: 'one' })
+  expect((await call(page, task)).source).toBe('network')
+  await call(page, { type: 'configure', game: 'blocks', version: 'one' })
+  expect((await call(page, task)).source).toBe('block-persistent')
+  expect(requests).toBe(2)
+  await page.evaluate(async () => {
+    const disk = await caches.open('revaro-siglus-resources-v1')
+    for (const key of await disk.keys()) if (!key.url.endsWith('/catalog')) await disk.put(key, new Response('broken'))
+  })
+  await call(page, { type: 'configure', game: 'blocks', version: 'one' })
+  expect((await call(page, task)).source).toBe('network')
+  await call(page, { type: 'configure', cacheEnabled: false })
+  corrupt = true
+  expect((await call(page, task)).error).toContain('SHA-256')
+  corrupt = false
+  expect((await call(page, task)).source).toBe('network')
+})
+
+test('candidate startup plan yields to live script and never requeues a cancelled old scene', async ({ page }) => {
+  await page.route('**/candidate-scheduler?*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html>' }))
+  const requested: string[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/candidate-resource/*', async route => {
+    const name = new URL(route.request().url()).pathname.split('/').pop()!
+    requested.push(name)
+    if (name === 'live') await gate
+    await route.fulfill({ status: 206, headers: { 'content-range': 'bytes 0-2/3' }, body: 'abc' }).catch(() => {})
+  })
+  await page.goto('/candidate-scheduler?tuning=on&cache=off')
+  await page.evaluate(async () => {
+    const { createResourceLoader } = await import(/* @vite-ignore */ '/galgame/siglus/resource-loader.js')
+    const files = new Map(), retained = new Map()
+    for (const path of ['boot', 'live', 'new']) files.set(path, { path, size: 3, packed: 3, offset: 0, method: 0, total: 3, url: `/candidate-resource/${path}` })
+    ;(window as any).loader = createResourceLoader({ files, cache: retained, archiveUrl: '', retain: (file: any, bytes: any) => retained.set(file.path, bytes), perf: { record() {} } })
+    ;(window as any).retained = retained
+    ;(window as any).loader.configure({ startup_scene: ['boot', 'boot'] })
+    ;(window as any).loader.presented()
+    ;(window as any).siglusPrefetchResources(JSON.stringify({ scene: 'first', pc: 5, paths: ['live', 'live'] }))
+  })
+  await expect.poll(() => requested).toEqual(['live'])
+  await page.evaluate(() => (window as any).siglusPrefetchResources(JSON.stringify({ scene: 'second', pc: 8, paths: ['new'] })))
+  release()
+  await expect.poll(() => page.evaluate(() => (window as any).retained.has('new'))).toBe(true)
+  expect(requested).toEqual(['live', 'new'])
+  expect(await page.evaluate(() => (window as any).loader.snapshot().queued)).toBe(0)
 })

@@ -1,6 +1,6 @@
 import { selectRenderer } from './renderer.js';
 import { createPresentation } from '../upscale/presentation.js';
-import { createDiagnostics } from './diagnostics.js';
+import { createDiagnostics, installTextureDiagnostics } from './diagnostics.js';
 import { createResourceLoader } from './resource-loader.js';
 import { createResourceIO } from './resource-io.js';
 import { SuperResolution } from '../upscale/sr.js';
@@ -19,10 +19,12 @@ const startupPins = new Set();
 const cacheLimit = 64 * 1024 * 1024;
 let cacheBytes = 0;
 const perf = createDiagnostics();
+installTextureDiagnostics(perf);
 const phase = (stage, start, detail = {}) => perf.record(stage, performance.now() - start, detail);
 const startupAt = performance.now();
 let loader, io;
 const asyncVfs = new URLSearchParams(location.search).get('async') === 'on' && typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+const tuning = new URLSearchParams(location.search).get('tuning') === 'on';
 globalThis.siglusAsyncVfs = asyncVfs;
 if (perf.enabled) {
     const render = SuperResolution.prototype.render;
@@ -230,7 +232,7 @@ function read(path, retain = true) {
     }
     let file = files.get(key);
     if (!file) throw Error(`Missing game resource: ${path}`);
-    loader?.foreground();
+    if (!tuning) loader?.foreground();
     if (file.direct) {
         if (!file.packed) return new Uint8Array();
         const cached = cache.get(file.path);
@@ -239,6 +241,7 @@ function read(path, retain = true) {
             perf.record('memory-read', 0, { path: file.path, bytes: cached.length, source: 'runtime' });
             return cached;
         }
+        if (tuning) { if (!asyncVfs) io?.cancelRead(file); loader?.foreground(file); }
         const started = performance.now();
         try {
             const direct = new XMLHttpRequest();
@@ -246,19 +249,23 @@ function read(path, retain = true) {
             if (file.runtime?.object) direct.setRequestHeader('If-Match', `"${file.runtime.object}"`);
             direct.setRequestHeader('Range', `bytes=${file.offset}-${file.offset + file.packed - 1}`);
             direct.overrideMimeType('text/plain; charset=x-user-defined');
+            const networkStarted = performance.now();
             direct.send();
+            perf.record('runtime-network-wait', performance.now() - networkStarted, { path: file.path, bytes: file.packed });
             if (direct.status !== 206) throw Error(`Runtime resource read failed (${direct.status}): ${path}`);
             const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(direct.getResponseHeader('Content-Range') || '');
             if (!range || Number(range[1]) !== file.offset || Number(range[2]) !== file.offset + file.packed - 1
                 || Number(range[3]) !== file.total
                 || (file.runtime?.object && direct.getResponseHeader('ETag') !== `"${file.runtime.object}"`))
                 throw Error(`Invalid runtime Content-Range: ${path}`);
+            const copyStarted = performance.now();
             const text = direct.responseText, data = new Uint8Array(text.length);
             for (let i = 0; i < text.length; i++) data[i] = text.charCodeAt(i) & 255;
+            perf.record('runtime-byte-copy', performance.now() - copyStarted, { path: file.path, bytes: data.length });
             if (data.length !== file.packed) throw Error(`Runtime resource size mismatch: ${path}`);
             const crc = file.crc == null ? null : crc32(data);
             if (crc != null && crc !== file.crc) throw Error(`Runtime resource CRC mismatch: ${path}`);
-            phase('runtime-resource-read', performance.now() - started, { path: file.path, bytes: data.length });
+            phase('runtime-resource-read', started, { path: file.path, bytes: data.length });
             if (retain) cacheResource(file, data);
             record(reads, { path, source: file.path, bytes: data.length, status: direct.status, sourceType: 'runtime' });
             loader?.observed(file, data);
@@ -279,6 +286,7 @@ function read(path, retain = true) {
         return hit;
     }
     if (!file.packed) return new Uint8Array();
+    if (tuning) { if (!asyncVfs) io?.cancelRead(file); loader?.foreground(file); }
     if (![file.offset, file.packed, file.size].every(Number.isSafeInteger)
         || file.offset < 0 || file.packed < 0 || file.size < 0
         || file.packed > 512 * 1024 * 1024 || file.size > 512 * 1024 * 1024) {
@@ -396,6 +404,7 @@ async function loadIndex() {
 async function start() {
     try {
         siglusProbe.renderer = await selectRenderer();
+        perf.renderer(siglusProbe.renderer);
         globalThis.siglusRendererBackend = siglusProbe.renderer.backend;
         if (siglusProbe.renderer.backend === 'software') {
             const dpr = globalThis.devicePixelRatio || 1;
@@ -440,7 +449,24 @@ async function start() {
         loader = createResourceLoader({ files, archiveUrl, io:asyncVfs?io:undefined, cache: { has: path => cache.has(path) || voicePack?.path === path },
             retain: (file, bytes) => cacheResource(file, bytes), perf });
         loader.configure(meta);
-        globalThis.siglusResourceState = () => ({ asyncVfs, ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
+        globalThis.siglusResourceState = () => ({ asyncVfs, tuning, ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
+        let launcherModule;
+        if (tuning && new URLSearchParams(location.search).get('prefetch') !== 'off') {
+            // Prepare only the selected configuration/container while save
+            // restore and module initialization proceed. This promise is never
+            // a prerequisite for engine launch or the first frame.
+            launcherModule = import('/galgame/siglus/pkg/game_launcher.js');
+            void launcherModule.catch(() => {}); // awaited below with normal startup error reporting
+            let bytes = 0;
+            for (const path of (Array.isArray(meta.startup) ? meta.startup : []).slice(0, 2)) {
+                const file = files.get(norm(path));
+                if (!file?.runtime || file.size <= 0 || bytes + file.size > 24 * 1024 * 1024) continue;
+                bytes += file.size;
+                void io.read(file).then(() => perf.record('startup-warm-ready', 0, { path: file.path })).catch(reason => {
+                    if (reason?.name !== 'AbortError') console.warn('[Siglus startup] warm read bypass; foreground VFS remains active', { path: file.path, error: String(reason) });
+                });
+            }
+        }
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
         await new Promise((resolve, reject) => {
@@ -492,13 +518,15 @@ async function start() {
             overlay.set('key.toml', new TextEncoder().encode(meta.key_config));
             indexChildren('key.toml');
         }
-        const { default: init, start_siglus_from_directory } = await import('/galgame/siglus/pkg/game_launcher.js');
+        const { default: init, start_siglus_from_directory } = await (launcherModule || import('/galgame/siglus/pkg/game_launcher.js'));
         const wasmAt = performance.now();
         await init(); phase('wasm-init', wasmAt);
         canvas.focus();
+        const engineAt = performance.now();
         await start_siglus_from_directory('siglus-canvas', JSON.stringify(
             Array.from(files, ([path, file]) => ({ path, size: file.size, lastModified: 0 })),
         ));
+        phase('engine-start-inclusive', engineAt);
         if (siglusProbe.renderer.backend === 'software') startSoftwareCanvas();
         if (engineError) throw Error(engineError);
         if (!failed) {
