@@ -49,14 +49,19 @@ def promote(db_path, root, game_id, apply=False):
             raise ValueError("Game or ready runtime not found")
         if row["mime_type"] == MIME:
             return {"name": row["game_name"], "status": "already_promoted"}
-        if row["engine"] != "siglus" or row["kind"] != "file" or not row["name"].lower().endswith(".zip") or row["status"] != "ready":
-            raise ValueError("Only ready Siglus ZIPs can be promoted")
+        if row["engine"] not in ("siglus", "kirikiri2") or row["kind"] != "file" or not row["name"].lower().endswith(".zip") or row["status"] != "ready":
+            raise ValueError("Only ready Siglus/KiriKiri ZIPs can be promoted")
+        def shares_compatible():
+            shares = c.execute("SELECT share_type,engine,entry FROM shares WHERE file_id=?", (row["file_id"],)).fetchall()
+            return not shares or (row["engine"] == "kirikiri2" and all(
+                share["share_type"] == "galgame" and share["engine"] == row["engine"]
+                and share["entry"].lower() == row["entry"].lower() for share in shares))
         # Preserve other users of the source rather than silently breaking them.
-        if c.execute("SELECT count(*) FROM games WHERE file_id=?", (row["file_id"],)).fetchone()[0] != 1 or c.execute("SELECT count(*) FROM shares WHERE file_id=?", (row["file_id"],)).fetchone()[0]:
+        if c.execute("SELECT count(*) FROM games WHERE file_id=?", (row["file_id"],)).fetchone()[0] != 1 or not shares_compatible():
             raise ValueError("Source has another game or share; cannot retire it")
         identity = ":".join(str(row[k] or "") for k in ("file_id", "object_key", "etag", "content_hash", "size"))
         manifest = json.loads(row["manifest"])
-        if manifest["format"] != 1 or manifest["engine"] != "siglus" or manifest["source_version"] != sha(identity.encode()):
+        if manifest["format"] != 1 or manifest["engine"] != row["engine"] or manifest["source_version"] != sha(identity.encode()):
             raise ValueError("Runtime source identity is stale")
         if len(manifest["resources"]) > 65536:
             raise ValueError("Too many runtime resources")
@@ -71,7 +76,7 @@ def promote(db_path, root, game_id, apply=False):
             if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
                 raise ValueError("Invalid object digest")
             groups[digest].append(r)
-        if row["entry"].lower() not in names or not {"gameexe.dat", "gameexe.chs"} & names:
+        if row["entry"].lower() not in names or (row["engine"] == "siglus" and not {"gameexe.dat", "gameexe.chs"} & names):
             raise ValueError("Required startup resources missing")
         prefix = "galgame-runtime-v1/" + sha(game_id.encode()) + "/"
         registered = {r[0] for r in c.execute("SELECT object_key FROM game_runtime_objects WHERE game_id=?", (game_id,))}
@@ -131,7 +136,7 @@ def promote(db_path, root, game_id, apply=False):
         runtime = c.execute("SELECT status,manifest FROM game_runtimes WHERE game_id=?", (game_id,)).fetchone()
         if tuple(live or ()) != tuple(row[k] for k in ("object_key", "etag", "content_hash", "size")) or tuple(runtime or ()) != ("ready", row["manifest"]):
             raise ValueError("Source changed during verification")
-        if c.execute("SELECT count(*) FROM games WHERE file_id=?", (row["file_id"],)).fetchone()[0] != 1 or c.execute("SELECT count(*) FROM shares WHERE file_id=?", (row["file_id"],)).fetchone()[0]:
+        if c.execute("SELECT count(*) FROM games WHERE file_id=?", (row["file_id"],)).fetchone()[0] != 1 or not shares_compatible():
             raise ValueError("Source references changed during verification")
         c.execute("UPDATE files SET name=?,object_key=?,size=?,mime_type=?,etag=?,content_hash=?,hash_algorithm='sha256',updated_at=? WHERE id=?", (name, key, len(data), MIME, etag, digest, now, row["file_id"]))
         c.execute("UPDATE games SET updated_at=? WHERE id=?", (now, game_id))

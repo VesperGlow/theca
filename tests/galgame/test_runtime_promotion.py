@@ -37,7 +37,7 @@ class RuntimePromotion(unittest.TestCase):
             c.executescript("""
                 CREATE TABLE files(id TEXT PRIMARY KEY,name TEXT,kind TEXT,object_key TEXT,size INTEGER,etag TEXT,content_hash TEXT,mime_type TEXT,status TEXT,deleted_at TEXT,hash_algorithm TEXT,updated_at TEXT);
                 CREATE TABLE games(id TEXT PRIMARY KEY,file_id TEXT,name TEXT,entry TEXT,engine TEXT,updated_at TEXT);
-                CREATE TABLE shares(file_id TEXT);
+                CREATE TABLE shares(file_id TEXT,share_type TEXT,engine TEXT,entry TEXT);
                 CREATE TABLE game_runtimes(game_id TEXT PRIMARY KEY,status TEXT,source_version TEXT,manifest TEXT);
                 CREATE TABLE game_runtime_objects(game_id TEXT,object_key TEXT);
                 CREATE TABLE game_saves(game_id TEXT,revision INTEGER,data TEXT);
@@ -78,7 +78,7 @@ class RuntimePromotion(unittest.TestCase):
 
     def test_share_prevents_retiring_source(self):
         with sqlite3.connect(self.db) as c:
-            c.execute("INSERT INTO shares VALUES('source')")
+            c.execute("INSERT INTO shares VALUES('source','galgame','siglus','Scene.pck')")
         with self.assertRaisesRegex(ValueError, "another game or share"):
             self.run_promotion(True)
 
@@ -87,6 +87,17 @@ class RuntimePromotion(unittest.TestCase):
             c.execute("UPDATE files SET etag='replaced'")
         with self.assertRaisesRegex(ValueError, "stale"):
             self.run_promotion(True)
+
+    def test_kirikiri_galgame_share_survives_promotion(self):
+        self.manifest["engine"] = "kirikiri2"
+        self.manifest["resources"][0]["path"] = "dtcn.xp3"
+        with sqlite3.connect(self.db) as c:
+            c.execute("UPDATE games SET engine='kirikiri2',entry='dtcn.xp3'")
+            c.execute("UPDATE game_runtimes SET manifest=?", (json.dumps(self.manifest),))
+            c.execute("INSERT INTO shares VALUES('source','galgame','kirikiri2','dtcn.xp3')")
+        self.assertEqual(self.run_promotion(True)["status"], "promoted")
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute("SELECT entry FROM shares").fetchone()[0], "dtcn.xp3")
 
 
 if __name__ == "__main__":

@@ -61,6 +61,31 @@ test('Kirikiri starts crossing-block reads together and reuses them', async ({ p
   expect(result).toMatchObject({ parallel: 3, calls: 3, size: 409600, correct: true, cached: 409600 })
 })
 
+test('Kirikiri runtime ranges use object offsets and reject mismatched validators', async ({ page }) => {
+  await page.goto('/')
+  await page.addScriptTag({ url: '/galgame/kirikiri2/vlfs.js' })
+  const object = 'a'.repeat(64), requests: string[] = []
+  let bad = false
+  await page.route('**/runtime-object', route => {
+    requests.push(route.request().headers().range)
+    expect(route.request().headers()['if-match']).toBe(`"${object}"`)
+    return route.fulfill({ status: 206, headers: { 'content-range': 'bytes 3-5/9', etag: bad ? '"bad"' : `"${object}"` }, body: 'abc' })
+  })
+  const result = await page.evaluate(async object => {
+    const fs = (window as any).VLFS
+    const entry = fs.registerRuntime('/a.xp3', { runtime: { url: '/runtime-object', object, offset: 3, size: 3, total: 9 } })
+    return new TextDecoder().decode(await fs._readSource(entry, 0, 3))
+  }, object)
+  expect(result).toBe('abc')
+  expect(requests).toEqual(['bytes=3-5'])
+  bad = true
+  expect(await page.evaluate(async object => {
+    const fs = (window as any).VLFS
+    const entry = fs.registerRuntime('/a.xp3', { runtime: { url: '/runtime-object', object, offset: 3, size: 3, total: 9 } })
+    try { await fs._readSource(entry, 0, 3); return false } catch { return true }
+  }, object)).toBe(true)
+})
+
 test('Siglus prefetches a script-referenced image off-thread and serves it without synchronous I/O', async ({ page }) => {
   await page.addInitScript(() => {
     const NativeWorker = Worker

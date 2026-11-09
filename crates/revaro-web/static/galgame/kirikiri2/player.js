@@ -1260,7 +1260,8 @@ var gameFileReady = false;
                 var paths = [];
                 for (var file of window.REVARO_GAME.entries) {
                     var path = '/' + file.path;
-                    VLFS.registerRemote(path, file.url, file.size, true);
+                    if (file.runtime) VLFS.registerRuntime(path, file);
+                    else VLFS.registerRemote(path, file.url, file.size, true);
                     if (/\.xp3$/i.test(path)) paths.push(path);
                 }
                 var entry = paths.find(function(p) { return p.slice(1) === entryXp3; });

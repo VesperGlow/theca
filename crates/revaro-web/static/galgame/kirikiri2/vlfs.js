@@ -524,6 +524,16 @@
             });
         },
 
+        registerRuntime(path, file) {
+            const r = file.runtime;
+            if (!r || !Number.isSafeInteger(r.offset) || !Number.isSafeInteger(r.size) ||
+                !Number.isSafeInteger(r.total) || r.offset < 0 || r.size < 0 ||
+                r.offset + r.size > r.total || !/^[0-9a-f]{64}$/.test(r.object))
+                throw new Error('vlfs: invalid runtime resource ' + path);
+            return this._register(path, { kind: 'runtime', size: r.size, url: r.url,
+                offset: r.offset, total: r.total, etag: '"' + r.object + '"' });
+        },
+
         /*
          * 递归枚举 WebDAV collection 并映射到 VLFS 根目录。
          * eagerFiles=true 时先下载全部文件为 Blob；否则只注册 URL、尺寸和
@@ -1117,6 +1127,18 @@
 
         async _readSource(e, pos, len) {
             switch (e.kind) {
+                case 'runtime': {
+                    const first = e.offset + pos, last = first + len - 1;
+                    const resp = await fetch(e.url, { headers: { Range: `bytes=${first}-${last}`,
+                        'If-Match': e.etag }, cache: 'no-store' });
+                    const range = resp.headers.get('Content-Range');
+                    if (resp.status !== 206 || range !== `bytes ${first}-${last}/${e.total}` ||
+                        resp.headers.get('ETag') !== e.etag)
+                        throw new Error('vlfs: invalid runtime range for ' + e.url);
+                    const bytes = new Uint8Array(await resp.arrayBuffer());
+                    if (bytes.length !== len) throw new Error('vlfs: truncated runtime resource');
+                    return bytes;
+                }
                 case 'blob': {
                     if (!e.blob) { // registerRemote 的非 Range 降级：懒整包拉取为 Blob
                         if (!e._fetch) {

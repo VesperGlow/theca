@@ -19,6 +19,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/g/{token}/manifest", get(manifest))
         .route("/g/{token}/index", get(index))
         .route("/g/{token}/archive", get(archive))
+        .route("/g/{token}/runtime/{object}", get(share_runtime_object))
         .route(
             "/g/{token}/{*unknown}",
             get(|| async { ApiError::not_found("game endpoint not found") }),
@@ -98,12 +99,59 @@ async fn manifest(
     let space = revaro_core::keys::sha256_hex(
         format!("{}:{}", game.file.id, game.file.object_key).as_bytes(),
     );
-    Ok(Json(serde_json::json!({
+    let mut meta = serde_json::json!({
         "engine": game.engine, "entry": game.entry, "name": game.file.name, "key_config": game.key_config,
         "archive": format!("/g/{token}/archive"), "save_space": format!("revaro-{space}"),
         "cloud_saves": false,
         "content_version": resource_version(&game.file), "archive_size": game.file.size,
-    })))
+    });
+    if super::runtime::is_source(&game.file) {
+        let source = super::runtime::read_source(&state, &game.file).await?;
+        if source.engine != game.engine || game.engine != "kirikiri2" {
+            return Err(ApiError::bad_request("游戏分享与运行资源引擎不匹配"));
+        }
+        if let Some(space) = source.legacy_save_space {
+            meta["save_space"] = serde_json::json!(space);
+        }
+        meta["directory"] = serde_json::json!(true);
+        meta["runtime_only"] = serde_json::json!(true);
+        meta["archive"] = serde_json::Value::Null;
+        meta["entries"] = serde_json::Value::Array(source.resources.into_iter().map(|r| {
+            let url = format!("/g/{token}/runtime/{}", r.object);
+            serde_json::json!({"path":r.path,"size":r.size,"url":url,
+                "runtime":{"url":url,"offset":r.offset,"total":r.total,"size":r.size,"sha256":r.sha256,"object":r.object}})
+        }).collect());
+    }
+    Ok(Json(meta))
+}
+
+async fn share_runtime_object(
+    State(s): State<Arc<AppState>>,
+    Path((token, object)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let game = lookup(&s, &token).await?;
+    if !super::runtime::is_source(&game.file) || game.engine != "kirikiri2" {
+        return Err(ApiError::not_found("游戏运行资源不存在"));
+    }
+    let source = super::runtime::read_source(&s, &game.file).await?;
+    if source.engine != game.engine || !source.resources.iter().any(|r| r.object == object) {
+        return Err(ApiError::not_found("游戏运行资源不存在"));
+    }
+    let file_id = game.file.id.clone();
+    let id =
+        s.db.call_api(move |c| {
+            c.query_row(
+                "SELECT id FROM games WHERE file_id=?1 AND engine='kirikiri2'",
+                [file_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|_| ApiError::internal("游戏运行资源查询失败"))?
+            .ok_or_else(|| ApiError::not_found("游戏运行资源不存在"))
+        })
+        .await?;
+    serve_runtime_object(s, id, object, headers).await
 }
 
 async fn index(
@@ -136,6 +184,9 @@ async fn archive(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let game = lookup(&state, &token).await?;
+    if super::runtime::is_source(&game.file) {
+        return Err(ApiError::not_found("此游戏已替换为独立运行资源"));
+    }
     if method != Method::HEAD && !headers.contains_key(header::RANGE) {
         return Err(ApiError::bad_request("game resources require HTTP Range"));
     }
@@ -421,6 +472,16 @@ async fn library_runtime_object(
     Path((id, object)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    let (game, _) = super::catalog::lookup_short(&s, id).await?;
+    serve_runtime_object(s, game.id, object, headers).await
+}
+
+async fn serve_runtime_object(
+    s: Arc<AppState>,
+    game_id: String,
+    object: String,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     if object.len() != 64
         || !object
             .bytes()
@@ -428,13 +489,12 @@ async fn library_runtime_object(
     {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
-    let (game, _) = super::catalog::lookup_short(&s, id).await?;
     let key = format!(
         "galgame-runtime-v1/{}/{object}",
-        revaro_core::keys::sha256_hex(game.id.as_bytes())
+        revaro_core::keys::sha256_hex(game_id.as_bytes())
     );
     let query_key = key.clone();
-    let exists=s.db.call_api(move |c|c.query_row("SELECT EXISTS(SELECT 1 FROM game_runtime_objects WHERE game_id=?1 AND object_key=?2)",rusqlite::params![game.id,query_key],|r|r.get::<_,bool>(0)).map_err(|_|ApiError::internal("游戏运行资源查询失败"))).await?;
+    let exists=s.db.call_api(move |c|c.query_row("SELECT EXISTS(SELECT 1 FROM game_runtime_objects WHERE game_id=?1 AND object_key=?2)",rusqlite::params![game_id,query_key],|r|r.get::<_,bool>(0)).map_err(|_|ApiError::internal("游戏运行资源查询失败"))).await?;
     if !exists {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
@@ -565,6 +625,84 @@ mod tests {
         .await;
         assert_eq!(response.status(), StatusCode::CREATED);
         json(response).await
+    }
+
+    #[tokio::test]
+    async fn promoted_kirikiri_share_keeps_save_identity_and_confines_object_access() {
+        let state = setup().await;
+        let bytes = b"abcDEF";
+        let object = revaro_core::keys::sha256_hex(bytes);
+        let key = format!(
+            "galgame-runtime-v1/{}/{}",
+            revaro_core::keys::sha256_hex(b"kiri"),
+            object
+        );
+        state.store.put(&key, bytes).await.unwrap();
+        let source = serde_json::json!({"format":1,"engine":"kirikiri2","source_version":"old","version":"v1","legacy_save_space":"revaro-previous",
+            "resources":[{"path":"dtcn.xp3","size":3,"sha256":revaro_core::keys::sha256_hex(b"DEF"),"crc":crc32fast::hash(b"DEF"),"object":object,"offset":3,"total":6}]}).to_string();
+        let hash = revaro_core::keys::sha256_hex(source.as_bytes());
+        state
+            .store
+            .put("kiri-manifest", source.as_bytes())
+            .await
+            .unwrap();
+        create(&state, "game1", "kiri-share").await;
+        state.db.call(move |c| {
+            c.execute("INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) VALUES('kiri','game1','Kiri','kirikiri2','dtcn.xp3','now','Kiri')", [])?;
+            c.execute("INSERT INTO game_runtimes(game_id,status,updated_at) VALUES('kiri','ready','now')", [])?;
+            c.execute("INSERT INTO game_runtime_objects(game_id,object_key) VALUES('kiri',?1)", [key])?;
+            c.execute("UPDATE files SET object_key='kiri-manifest',mime_type=?1,content_hash=?2,size=?3 WHERE id='game1'", rusqlite::params![super::super::runtime::SOURCE_MIME,hash,source.len() as i64])?;
+            Ok(())
+        }).await.unwrap();
+        let meta =
+            json(request(&state, "GET", "/g/kiri-share/manifest", None, None, None).await).await;
+        assert_eq!(meta["save_space"], "revaro-previous");
+        assert_eq!(meta["directory"], true);
+        assert_eq!(meta["entries"][0]["runtime"]["offset"], 3);
+        let url = meta["entries"][0]["url"].as_str().unwrap();
+        let response = request(&state, "GET", url, None, None, Some("bytes=3-5")).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response.into_body().collect().await.unwrap().to_bytes(),
+            "DEF"
+        );
+        assert_eq!(
+            request(
+                &state,
+                "GET",
+                "/g/kiri-share/archive",
+                None,
+                None,
+                Some("bytes=0-2")
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            request(
+                &state,
+                "GET",
+                &format!("/g/kiri-share/runtime/{}", "f".repeat(64)),
+                None,
+                None,
+                Some("bytes=0-2")
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        state
+            .db
+            .call(|c| Ok(c.execute("DELETE FROM shares WHERE token='kiri-share'", [])?))
+            .await
+            .unwrap();
+        assert_eq!(
+            request(&state, "GET", url, None, None, Some("bytes=3-5"))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[tokio::test]
