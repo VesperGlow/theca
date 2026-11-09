@@ -26,6 +26,10 @@ if ! git -C "$siglus_source_dir" apply --reverse --check "$siglus_script_dir/res
   git -C "$siglus_source_dir" apply --check "$siglus_script_dir/resource-loading.patch"
   git -C "$siglus_source_dir" apply "$siglus_script_dir/resource-loading.patch"
 fi
+if ! git -C "$siglus_source_dir" apply --reverse --check "$siglus_script_dir/name-expansion.patch" 2>/dev/null; then
+  git -C "$siglus_source_dir" apply --check "$siglus_script_dir/name-expansion.patch"
+  git -C "$siglus_source_dir" apply "$siglus_script_dir/name-expansion.patch"
+fi
 python3 "$siglus_script_dir/prepare-cpal.py" "$siglus_source_dir"
 # Bundle the licensed, game-independent last-resort CJK face. Keep game ZIPs
 # read-only and prefer their configured/packaged fonts in the rasterizer.

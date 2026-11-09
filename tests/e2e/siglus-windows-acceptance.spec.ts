@@ -122,6 +122,9 @@ async function run(page: Page, info: any, url: URL, suffix: string, target?: str
   for (let i = 0; i < 160; i++) {
     await page.keyboard.press('Space', { delay: 40 }); await page.waitForTimeout(350)
     const current = await state(page)
+    if (process.env.SIGLUS_ASSERT_NO_NAME_MARKERS === '1') {
+      expect(`${current.text || ''}\n${current.name || ''}`, 'Name control markers must be expanded before presentation').not.toMatch(/[％＊][Ａ-Ｚ](?:[Ａ-Ｚ])?/)
+    }
     if (current.text) texts.add(current.text)
     if (current.status !== previous && current.text && i - capturedAt >= 15 && scenes.length < 4) {
       previous = current.status; capturedAt = i
