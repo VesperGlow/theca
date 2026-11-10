@@ -16,7 +16,7 @@ const overlay = new Map();
 const children = new Map();
 const cache = new Map();
 const startupPins = new Set();
-const cacheLimit = 64 * 1024 * 1024;
+const cacheLimit = 384 * 1024 * 1024;
 let cacheBytes = 0;
 const perf = createDiagnostics();
 installTextureDiagnostics(perf);
@@ -287,7 +287,7 @@ function read(path, retain = true) {
             const crc = file.crc == null ? null : crc32(data);
             if (crc != null && crc !== file.crc) throw Error(`Runtime resource CRC mismatch: ${path}`);
             phase('runtime-resource-read', started, { path: file.path, bytes: data.length });
-            if (retain) cacheResource(file, data);
+            cacheResource(file, data);
             record(reads, { path, source: file.path, bytes: data.length, status: direct.status, sourceType: 'runtime' });
             loader?.observed(file, data);
             return data;
@@ -337,7 +337,7 @@ function read(path, retain = true) {
     const data = file.method === 0 ? packed : fflate.inflateSync(packed, { out: new Uint8Array(file.size) });
     phase('zip-inflate-main', started, { path: file.path });
     if (data.length !== file.size || (file.crc != null && crc32(data) !== file.crc)) throw Error(`Resource size/CRC mismatch: ${path}`);
-    if (retain) cacheResource(file, data);
+    cacheResource(file, data);
     if (/(^|\/)font[^/]*\.(?:otf|ttf|ttc)$/i.test(file.path) && cache.has(file.path)) startupPins.add(file.path);
     record(reads, { path, source: file.path, bytes: packed.length, status: xhr.status });
     loader?.observed(file, data);
@@ -471,22 +471,62 @@ async function start() {
             retain: (file, bytes) => cacheResource(file, bytes), perf });
         loader.configure(meta);
         globalThis.siglusResourceState = () => ({ asyncVfs, tuning, ...loader.snapshot(), rawBytes: cacheBytes, rawLimit: cacheLimit });
+
+        async function warmupCandidate(file) {
+            if (!file || !file.packed || cache.has(file.path) || file.packed > 64 * 1024 * 1024) return;
+            try {
+                const headers = { Range: `bytes=${file.offset}-${file.offset + file.packed - 1}` };
+                if (file.runtime?.object) headers['If-Match'] = `"${file.runtime.object}"`;
+                else if (file.etag) headers['If-Match'] = file.etag;
+                const resp = await fetch(file.url || archiveUrl, { headers, priority: 'high' });
+                if (resp.status !== 206) return;
+                const raw = new Uint8Array(await resp.arrayBuffer());
+                const data = file.method === 0 ? raw : fflate.inflateSync(raw, { out: new Uint8Array(file.size) });
+                cacheResource(file, data);
+                if (/(^|\/)font[^/]*\.(?:otf|ttf|ttc)$/i.test(file.path)) startupPins.add(file.path);
+                perf.record('startup-warm-ready', 0, { path: file.path, bytes: data.length });
+            } catch (err) {
+                console.warn('[Siglus warmup] failed', file.path, err?.message || err);
+            }
+        }
+        function collectStartupWarmupFiles() {
+            const list = [];
+            const seen = new Set();
+            const add = f => {
+                if (!f || !f.packed || f.size <= 0 || seen.has(f.path) || cache.has(f.path)) return;
+                seen.add(f.path);
+                list.push(f);
+            };
+            add(files.get('scene.pck') || files.get('scene.chs'));
+            add(files.get('gameexe.dat') || files.get('gameexe.chs'));
+            for (const [p, f] of files) {
+                if (/(^|\/)font[^/]*\.(?:otf|ttf|ttc)$/i.test(p) || p.includes('font')) add(f);
+            }
+            for (const p of (Array.isArray(meta.startup) ? meta.startup : [])) add(files.get(norm(p)));
+            for (const p of (Array.isArray(meta.startup_scene) ? meta.startup_scene : []).slice(0, 16)) add(files.get(norm(p)));
+            for (const [p, f] of files) {
+                if (/(^|\/)g00\/_(?:sys|title|storage|btn|data|date|lock)/i.test(p)) add(f);
+                else if (/(^|\/)bgm\/bgm01\./i.test(p) || /(^|\/)wav\/_se/i.test(p)) add(f);
+                if (list.length >= 36) break;
+            }
+            return list;
+        }
+
+        let startupWarmupPromise = null;
         let launcherModule;
         if (tuning && new URLSearchParams(location.search).get('prefetch') !== 'off') {
-            // Prepare only the selected configuration/container while save
-            // restore and module initialization proceed. This promise is never
-            // a prerequisite for engine launch or the first frame.
+            startupWarmupPromise = (async () => {
+                const candidates = collectStartupWarmupFiles();
+                const executing = new Set();
+                for (const file of candidates) {
+                    const p = warmupCandidate(file).finally(() => executing.delete(p));
+                    executing.add(p);
+                    if (executing.size >= 6) await Promise.race(executing);
+                }
+                await Promise.all(executing);
+            })();
             launcherModule = import('/galgame/siglus/pkg/game_launcher.js');
-            void launcherModule.catch(() => {}); // awaited below with normal startup error reporting
-            let bytes = 0;
-            for (const path of (Array.isArray(meta.startup) ? meta.startup : []).slice(0, 2)) {
-                const file = files.get(norm(path));
-                if (!file?.runtime || file.size <= 0 || bytes + file.size > 24 * 1024 * 1024) continue;
-                bytes += file.size;
-                void io.read(file).then(() => perf.record('startup-warm-ready', 0, { path: file.path })).catch(reason => {
-                    if (reason?.name !== 'AbortError') console.warn('[Siglus startup] warm read bypass; foreground VFS remains active', { path: file.path, error: String(reason) });
-                });
-            }
+            void launcherModule.catch(() => {});
         }
         if (globalThis.RevaroCloudSaves) await globalThis.RevaroCloudSaves.prepare(meta);
         db = await openDb();
@@ -542,6 +582,9 @@ async function start() {
         const { default: init, start_siglus_from_directory } = await (launcherModule || import('/galgame/siglus/pkg/game_launcher.js'));
         const wasmAt = performance.now();
         await init(); phase('wasm-init', wasmAt);
+        if (startupWarmupPromise) {
+            await Promise.race([startupWarmupPromise, new Promise(r => setTimeout(r, 1500))]);
+        }
         canvas.focus();
         const engineAt = performance.now();
         await start_siglus_from_directory('siglus-canvas', JSON.stringify(

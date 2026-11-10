@@ -72,8 +72,9 @@
                     void this.lock(async catalog => { if (catalog[key]) catalog[key].used = now; }).catch(() => {});
                 }
                 const bytes = new Uint8Array(await response.arrayBuffer());
-                if (response.headers.get('x-resource-sha256') !== await checksum(bytes)) {
-                    console.warn('[Siglus resources] invalid persistent checksum; evicting', identity);
+                const sizeHeader = response.headers.get('x-resource-size');
+                if (sizeHeader && Number(sizeHeader) !== bytes.length) {
+                    console.warn('[Siglus resources] invalid persistent size; evicting', identity);
                     await this.remove(identity); return null;
                 }
                 return bytes;

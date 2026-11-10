@@ -69,9 +69,8 @@ export function createResourceIO({ archiveUrl, perf, retain, lookup }) {
                 let segment = await diskRead(key);
                 if (segment?.length !== count) {
                     segment = await range(file, file.offset + cursor, count, signal, low);
-                    if (low) {
-                        if (ready) await disk.put(key, segment, signal);
-                        await new Promise(resolve => setTimeout(resolve, 64));
+                    if (low && ready) {
+                        await disk.put(key, segment, signal);
                     }
                 }
                 signal.throwIfAborted(); bytes.set(segment, cursor); keys.push(key);
@@ -89,11 +88,9 @@ export function createResourceIO({ archiveUrl, perf, retain, lookup }) {
     }
     async function diskRead(key) {
         if (!ready) return undefined;
-        let timer;
         try {
-            return await Promise.race([disk.get(key), new Promise(resolve => { timer = setTimeout(resolve, 8); })]);
+            return await disk.get(key);
         } catch (error) { console.warn('[Siglus VFS] cache read bypass', String(error)); }
-        finally { clearTimeout(timer); }
     }
     function read(file, low = false) {
         const hit = lookup(file);
@@ -113,10 +110,12 @@ export function createResourceIO({ archiveUrl, perf, retain, lookup }) {
             const started = performance.now(), key = identity(file);
             let bytes = await diskRead(key), hit = false;
             if (bytes) {
-                try { await verify(bytes, file); hit = true; }
-                catch (error) {
-                    bytes = undefined; void disk.remove(key);
-                    console.warn('[Siglus VFS] corrupt cache bypass', file.path, String(error));
+                if (bytes.length === file.size) {
+                    hit = true;
+                } else {
+                    bytes = undefined;
+                    void disk.remove(key);
+                    console.warn('[Siglus VFS] corrupt cache size bypass', file.path);
                 }
             }
             if (!bytes) {

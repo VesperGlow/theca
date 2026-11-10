@@ -17,7 +17,6 @@ function verified(bytes, task) {
     for (const byte of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ byte) & 255];
     return ((crc ^ -1) >>> 0) === task.crc;
 }
-const pause = () => new Promise(resolve => setTimeout(resolve, 32));
 self.onmessage = async ({ data: task }) => {
     if (task.type === 'cancel') { controllers.get(task.id)?.abort(); return; }
     const controller = new AbortController(), { signal } = controller;
@@ -75,8 +74,6 @@ self.onmessage = async ({ data: task }) => {
                     if (block.length !== task.total || await sha256(block) !== task.object) throw Error('Runtime block SHA-256 mismatch');
                     signal.throwIfAborted();
                     await disk?.put(key, block, signal);
-                    // Keep the existing ~8 MiB/s background network budget.
-                    await new Promise(resolve => setTimeout(resolve, Math.ceil(block.length / 8192)));
                 }
                 signal.throwIfAborted();
                 while (blocks.size && blockBytes + block.length > BLOCK_LIMIT) {
@@ -132,8 +129,6 @@ self.onmessage = async ({ data: task }) => {
                         await disk.put(segmentKey, segment, signal);
                         await disk.put(partialKey, new TextEncoder().encode(JSON.stringify({ etag: validator, total, chunk: CHUNK })), signal);
                     }
-                    // At most ~8 MiB/s, one request/decompression job at a time.
-                    await pause();
                 }
                 compressed.set(segment, cursor);
                 if (segmentKey) segments.push(segmentKey);
@@ -149,14 +144,19 @@ self.onmessage = async ({ data: task }) => {
             }
             signal.throwIfAborted(); at = performance.now();
             if (disk && identity) {
-                await disk.put(identity, bytes, signal);
-                for (const key of segments) await disk.remove(key);
-                await disk.remove(partialKey);
+                try {
+                    await disk.put(identity, bytes.slice(), signal);
+                } catch (_) {}
+                for (const key of segments) void disk.remove(key);
+                void disk.remove(partialKey);
             }
             measure('persistent-write', at);
         }
         signal.throwIfAborted(); measure('worker-total', started);
-        self.postMessage({ id, bytes, source, timings }, [bytes.buffer]);
+        const transfer = (bytes.buffer.byteLength === bytes.byteLength && bytes.byteOffset === 0)
+            ? bytes.buffer
+            : bytes.slice().buffer;
+        self.postMessage({ id, bytes, source, timings }, [transfer]);
     } catch (error) {
         self.postMessage({ id: task.id, error: error.message || String(error), cancelled: signal.aborted, timings });
     } finally { controllers.delete(task.id); }

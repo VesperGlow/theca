@@ -87,6 +87,7 @@
         } else {
             if (modalState?.id !== next.id) {
                 // The last complete parent frame remains untouched while a modal draws.
+                copyFrame(savedFrame);
                 backdrop.width = savedFrame.width || canvas.width;
                 backdrop.height = savedFrame.height || canvas.height;
                 backdrop.getContext('2d').drawImage(savedFrame, 0, 0);
@@ -98,6 +99,10 @@
         }
         return next;
     }
+    window.krkrCaptureFrame = function (target = savedFrame) {
+        copyFrame(target);
+        return target;
+    };
     function painted(gl) {
         if (disposed || gl.canvas !== canvas || gl.getParameter(gl.FRAMEBUFFER_BINDING) !== null || queuedPaint) return;
         queuedPaint = true;
@@ -122,7 +127,7 @@
                 if (panel.height !== current.height) panel.height = current.height;
                 panel.getContext('2d').drawImage(canvas, source.x, source.y, source.width, source.height,
                     0, 0, panel.width, panel.height);
-            } else copyFrame(savedFrame);
+            }
         });
     }
     // Copy only complete draws on the engine's default framebuffer. No global viewport scaling.

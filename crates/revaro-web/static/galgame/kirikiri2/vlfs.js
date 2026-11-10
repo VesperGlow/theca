@@ -19,7 +19,7 @@
     'use strict';
 
     var BLOCK_SIZE = 256 * 1024;          // 块级缓存粒度
-    var BLOCK_CACHE_BUDGET = 16 * 1024 * 1024; // 块缓存内存预算
+    var BLOCK_CACHE_BUDGET = 128 * 1024 * 1024; // 块缓存内存预算 (128MB)
     var DIRECT_READ_THRESHOLD = 512 * 1024;    // ≥ 此长度的读绕过块缓存直读源
     // 每个页面实例在这个根目录下使用独立的会话目录。Document 销毁与
     // FileSystemWritableFileStream 的底层关闭不是原子操作；若固定复用
