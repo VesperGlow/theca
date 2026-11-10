@@ -213,6 +213,12 @@
             this._fds.clear();
             this._blockCache.clear();
             this._blockCacheBytes = 0;
+            if (this._prefetchTimer) {
+                clearTimeout(this._prefetchTimer);
+                this._prefetchTimer = null;
+            }
+            this._prefetchQueue.length = 0;
+            this._prefetchSeen.clear();
             this._ensureDirNode('/');
             // 普通临时 spill 不能复用上一 Document 的文件路径：浏览器可能
             // 已经释放 Web Lock，却仍在异步关闭旧 writable stream。为此先
@@ -1061,6 +1067,10 @@
                     this.resolveCase(normPath('/' + base + match[1]));
                 if (!resolved || this._prefetchSeen.has(resolved)) continue;
                 this._prefetchSeen.add(resolved);
+                while (this._prefetchSeen.size > 1024) {
+                    var oldest = this._prefetchSeen.values().next().value;
+                    this._prefetchSeen.delete(oldest);
+                }
                 this._prefetchQueue.push(resolved);
                 this._diagnostics.prefetchQueued++;
             }

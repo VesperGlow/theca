@@ -153,18 +153,13 @@ export function createPresentation(source, identity) {
         if (!current.skipped) {
           captured = true;
           frameDirty = false;
-          output.hidden = false;
         }
-        // Never leave an old scene over the live engine while enhancement is
-        // waiting for the GPU.  The native canvas remains interactive and is
-        // already scaled by CSS, so this is also the fast path on slow GPUs.
-        output.hidden = !!current.skipped;
+        output.hidden = !captured;
         if (output.hidden) {
           current.effective = "original";
           source.classList.remove("luneri-presented");
         }
         if (current.skipped) {
-          if (update && frameSource.getContext("2d")) captured = false;
           // Keep retrying with the newest frame.  The renderer's fence check is
           // non-blocking, so this does not stall the main thread.
           schedule();
@@ -185,9 +180,8 @@ export function createPresentation(source, identity) {
           if (!current.skipped) {
             captured = true;
             frameDirty = false;
-            output.hidden = false;
           }
-          output.hidden = !!current.skipped;
+          output.hidden = !captured;
           if (output.hidden) {
             current.effective = "original";
             source.classList.remove("luneri-presented");
@@ -222,11 +216,32 @@ export function createPresentation(source, identity) {
     frames++;
     schedule();
   }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    generation++;
+    cancelAnimationFrame(repaint);
+    observer.disconnect();
+    window.removeEventListener("resize", schedule);
+    document.removeEventListener("visibilitychange", schedule);
+    window.removeEventListener("pagehide", onPageHide);
+    output.removeEventListener("webglcontextlost", onContextLost);
+    output.removeEventListener("webglcontextrestored", onContextRestored);
+    renderer?.dispose();
+    renderer = null;
+    if (capture) {
+      capture.width = 0;
+      capture.height = 0;
+      capture = null;
+      captureContext = null;
+    }
+    output.remove();
+  }
   const observer = new ResizeObserver(schedule);
   observer.observe(source);
   window.addEventListener("resize", schedule);
   document.addEventListener("visibilitychange", schedule);
-  output.addEventListener("webglcontextlost", (event) => {
+  function onContextLost(event) {
     event.preventDefault();
     contextLost = true;
     generation++;
@@ -235,8 +250,8 @@ export function createPresentation(source, identity) {
     output.hidden = true;
     source.classList.remove("luneri-presented");
     current = { effective: "original", reason: failure };
-  });
-  output.addEventListener("webglcontextrestored", () => {
+  }
+  function onContextRestored() {
     renderer?.dispose();
     contextLost = false;
     failure = "";
@@ -244,18 +259,18 @@ export function createPresentation(source, identity) {
     initialize();
     loadModel();
     schedule();
-  });
-  window.addEventListener("pagehide", (event) => {
+  }
+  function onPageHide(event) {
     if (event.persisted) return;
-    disposed = true;
-    generation++;
-    cancelAnimationFrame(repaint);
-    observer.disconnect();
-    renderer?.dispose();
-  });
+    dispose();
+  }
+  output.addEventListener("webglcontextlost", onContextLost);
+  output.addEventListener("webglcontextrestored", onContextRestored);
+  window.addEventListener("pagehide", onPageHide);
   loadModel();
   return Object.freeze({
     present,
+    dispose,
     snapshot: () => ({
       ...settings,
       ...current,

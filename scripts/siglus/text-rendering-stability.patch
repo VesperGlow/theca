@@ -1,0 +1,273 @@
+--- a/crates/siglus_scene_vm/src/runtime/ui.rs
++++ b/crates/siglus_scene_vm/src/runtime/ui.rs
+@@ -79,6 +79,20 @@
+     pub rep_pos: Option<(i64, i64)>,
+ }
+ 
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct MwndGlyphRenderSignature {
++    pub ch: char,
++    pub size: i32,
++    pub color: (u8, u8, u8),
++    pub shadow_color: (u8, u8, u8),
++    pub fuchi_color: (u8, u8, u8),
++    pub shadow_mode: i64,
++    pub shadow: bool,
++    pub fuchi: bool,
++    pub bold: bool,
++    pub vertical: bool,
++}
++
+ #[derive(Debug, Default)]
+ pub struct MwndGlyphLayerRuntime {
+     /// Index into the projected logical glyph list. `None` marks a retained
+@@ -93,6 +107,7 @@
+     pub shadow_offset: (i32, i32),
+     pub fuchi_offset: (i32, i32),
+     pub body_offset: (i32, i32),
++    pub signature: Option<MwndGlyphRenderSignature>,
+ }
+ 
+ #[derive(Debug, Default)]
+@@ -2565,14 +2580,15 @@
+             proj.name_message_margin,
+         );
+         self.set_name(proj.name_text.clone());
+-        if self.mwnd.name.glyphs != proj.name_glyphs {
+-            self.mwnd.name.glyphs = proj.name_glyphs.clone();
++        if !Self::glyphs_render_equal(&self.mwnd.name.glyphs, &proj.name_glyphs) {
+             self.mwnd.name.text_dirty = true;
+         }
+-        if self.mwnd.msg.glyphs != proj.glyphs {
+-            self.mwnd.msg.glyphs = proj.glyphs.clone();
++        self.mwnd.name.glyphs = proj.name_glyphs.clone();
++
++        if !Self::glyphs_render_equal(&self.mwnd.msg.glyphs, &proj.glyphs) {
+             self.mwnd.msg.text_dirty = true;
+         }
++        self.mwnd.msg.glyphs = proj.glyphs.clone();
+         if self.mwnd.anim.target_visible != proj.open {
+             if proj.open {
+                 self.begin_mwnd_open(proj.open_anime_type, proj.open_anime_time);
+@@ -3260,6 +3276,31 @@
+         }
+     }
+ 
++    fn glyphs_render_equal(a: &[MwndGlyphProjection], b: &[MwndGlyphProjection]) -> bool {
++        if a.len() != b.len() {
++            return false;
++        }
++        a.iter().zip(b.iter()).all(|(x, y)| {
++            x.moji_type == y.moji_type
++                && x.code == y.code
++                && x.ch == y.ch
++                && x.x == y.x
++                && x.y == y.y
++                && x.size == y.size
++                && x.color == y.color
++                && x.shadow_color == y.shadow_color
++                && x.fuchi_color == y.fuchi_color
++                && x.shadow_mode == y.shadow_mode
++                && x.shadow == y.shadow
++                && x.fuchi == y.fuchi
++                && x.bold == y.bold
++                && x.ruby == y.ruby
++                && x.emoji_file == y.emoji_file
++                && x.emoji_font_size == y.emoji_font_size
++                && x.message_button == y.message_button
++        })
++    }
++
+     fn refresh_projected_glyph_layers(
+         font_cache: &crate::text_render::FontCache,
+         images: &mut crate::image_manager::ImageManager,
+@@ -3281,10 +3322,32 @@
+                 runtime.shadow_offset = (0, 0);
+                 runtime.fuchi_offset = (0, 0);
+                 runtime.body_offset = (0, 0);
++                runtime.signature = None;
+                 continue;
+             };
+ 
+             runtime.source_index = Some(idx);
++            let target_sig = MwndGlyphRenderSignature {
++                ch: glyph.ch,
++                size: glyph.size.max(1),
++                color: glyph.color,
++                shadow_color: glyph.shadow_color,
++                fuchi_color: glyph.fuchi_color,
++                shadow_mode: glyph.shadow_mode,
++                shadow: glyph.shadow,
++                fuchi: glyph.fuchi,
++                bold: glyph.bold,
++                vertical,
++            };
++
++            if runtime.signature.as_ref() == Some(&target_sig)
++                && runtime.body_image.is_some()
++                && (!glyph.shadow || runtime.shadow_image.is_some())
++                && (!glyph.fuchi || runtime.fuchi_image.is_some())
++            {
++                continue;
++            }
++
+             let positioned = PositionedTextGlyph {
+                 ch: glyph.ch,
+                 x: 0,
+@@ -3350,6 +3413,7 @@
+                 runtime.body_image = None;
+                 runtime.body_offset = (0, 0);
+             }
++            runtime.signature = Some(target_sig);
+         }
+     }
+ 
+@@ -3363,7 +3427,19 @@
+         let name_style = self.mwnd_name_text_style();
+         if self.mwnd.msg.text_dirty {
+             let (_, _, mw, mh) = self.msg_rect(w, h);
+-            if self.mwnd.msg.glyphs.is_empty() {
++            if self.mwnd.projection_active {
++                Self::refresh_projected_glyph_layers(
++                    &self.font_cache,
++                    images,
++                    &self.mwnd.msg.glyphs,
++                    &mut self.mwnd.msg.glyph_layers,
++                    self.mwnd.window.vertical_writing,
++                );
++                self.mwnd.msg.shadow_image = None;
++                self.mwnd.msg.fuchi_image = None;
++                self.mwnd.msg.text_image = None;
++                self.mwnd.msg.glyph_offset = (0, 0);
++            } else if self.mwnd.msg.glyphs.is_empty() {
+                 let font_size = self.message_font_px() as f32;
+                 let visible_text = self.visible_message_text();
+                 self.mwnd.msg.shadow_image = if msg_style.shadow {
+@@ -3413,6 +3489,10 @@
+                 self.mwnd.msg.glyph_offset = (0, 0);
+                 for runtime in &mut self.mwnd.msg.glyph_layers {
+                     runtime.source_index = None;
++                    runtime.shadow_image = None;
++                    runtime.fuchi_image = None;
++                    runtime.body_image = None;
++                    runtime.signature = None;
+                 }
+             } else {
+                 // C_elm_mwnd_msg::get_sprite_tree appends every character's
+@@ -3436,7 +3516,18 @@
+ 
+         if self.mwnd.name.text_dirty {
+             let ((_, _, mw, mh), _) = self.name_layout(w, h);
+-            if self.mwnd.name.glyphs.is_empty() {
++            if self.mwnd.projection_active {
++                Self::refresh_projected_glyph_layers(
++                    &self.font_cache,
++                    images,
++                    &self.mwnd.name.glyphs,
++                    &mut self.mwnd.name.glyph_layers,
++                    self.mwnd.window.vertical_writing,
++                );
++                self.mwnd.name.shadow_image = None;
++                self.mwnd.name.fuchi_image = None;
++                self.mwnd.name.text_image = None;
++            } else if self.mwnd.name.glyphs.is_empty() {
+                 let font_size = self.name_font_px() as f32;
+                 let name_text = self.mwnd.name.text.as_deref().unwrap_or("");
+                 self.mwnd.name.shadow_image = if name_style.shadow {
+@@ -3485,6 +3576,10 @@
+                 );
+                 for runtime in &mut self.mwnd.name.glyph_layers {
+                     runtime.source_index = None;
++                    runtime.shadow_image = None;
++                    runtime.fuchi_image = None;
++                    runtime.body_image = None;
++                    runtime.signature = None;
+                 }
+             } else {
+                 Self::refresh_projected_glyph_layers(
+@@ -4632,5 +4727,85 @@
+         ui.apply_mwnd_projection(&projection);
+         assert!(ui.mwnd.msg.text_dirty);
+         assert!(ui.mwnd.name.text_dirty);
++
++        // Glyph reveal updates `appeared` flag but must not flag `text_dirty`
++        ui.mwnd.msg.text_dirty = false;
++        let mut glyph = MwndGlyphProjection {
++            moji_type: 0,
++            code: 65,
++            ch: 'A',
++            x: 10,
++            y: 20,
++            size: 24,
++            color: (255, 255, 255),
++            shadow_color: (0, 0, 0),
++            fuchi_color: (0, 0, 0),
++            shadow_mode: 0,
++            shadow: false,
++            fuchi: false,
++            bold: false,
++            reveal_index: 1,
++            ruby: false,
++            appeared: false,
++            emoji_file: None,
++            emoji_font_size: 0,
++            message_button: None,
++        };
++        projection.glyphs = vec![glyph.clone()];
++        ui.apply_mwnd_projection(&projection);
++        assert!(ui.mwnd.msg.text_dirty);
++
++        ui.mwnd.msg.text_dirty = false;
++        // Only appeared changes:
++        glyph.appeared = true;
++        projection.glyphs = vec![glyph.clone()];
++        ui.apply_mwnd_projection(&projection);
++        assert!(!ui.mwnd.msg.text_dirty);
++
++        // Visual attribute changes:
++        glyph.color = (255, 0, 0);
++        projection.glyphs = vec![glyph];
++        ui.apply_mwnd_projection(&projection);
++        assert!(ui.mwnd.msg.text_dirty);
++    }
++
++    #[test]
++    fn projected_glyph_layers_reuse_existing_image_without_version_bump() {
++        let mut images = crate::image_manager::ImageManager::new(std::path::PathBuf::from("."));
++        let mut font_cache = crate::text_render::FontCache::new();
++        font_cache.load_for_project_named(std::path::Path::new("."), "MS Gothic");
++        let glyph = MwndGlyphProjection {
++            moji_type: 0,
++            code: 65,
++            ch: 'A',
++            x: 0,
++            y: 0,
++            size: 24,
++            color: (255, 255, 255),
++            shadow_color: (0, 0, 0),
++            fuchi_color: (0, 0, 0),
++            shadow_mode: 0,
++            shadow: false,
++            fuchi: false,
++            bold: false,
++            reveal_index: 0,
++            ruby: false,
++            appeared: true,
++            emoji_file: None,
++            emoji_font_size: 0,
++            message_button: None,
++        };
++        let glyphs = vec![glyph];
++        let mut runtimes = Vec::new();
++
++        UiRuntime::refresh_projected_glyph_layers(&font_cache, &mut images, &glyphs, &mut runtimes, false);
++        assert_eq!(runtimes.len(), 1);
++        let body_img = runtimes[0].body_image.clone().expect("body image rendered");
++        let (_, v1) = images.get_entry(&body_img).unwrap();
++
++        // Second pass with the same glyph properties:
++        UiRuntime::refresh_projected_glyph_layers(&font_cache, &mut images, &glyphs, &mut runtimes, false);
++        let (_, v2) = images.get_entry(&body_img).unwrap();
++        assert_eq!(v1, v2, "version must not bump on consecutive frames for unchanged glyph");
+     }
+ }

@@ -63,11 +63,32 @@ if (NativeAudioContext) {
             // become unhandled rejections on stricter WebAudio implementations.
             const nativeClose = context.close.bind(context);
             let closing;
+            const onStateChange = () => {
+                if (context.state === 'closed') {
+                    audioContexts.delete(context);
+                    context.removeEventListener('statechange', onStateChange);
+                }
+                updateAudioHint();
+            };
             context.close = () => {
                 if (closing) return closing;
                 disposedAudioContexts++;
-                if (context.state === 'closed') return Promise.resolve();
-                closing = nativeClose().catch(reason => {
+                if (context.state === 'closed') {
+                    audioContexts.delete(context);
+                    context.removeEventListener('statechange', onStateChange);
+                    updateAudioHint();
+                    return Promise.resolve();
+                }
+                closing = nativeClose().then(() => {
+                    audioContexts.delete(context);
+                    context.removeEventListener('statechange', onStateChange);
+                    updateAudioHint();
+                }).catch(reason => {
+                    if (context.state === 'closed') {
+                        audioContexts.delete(context);
+                        context.removeEventListener('statechange', onStateChange);
+                        updateAudioHint();
+                    }
                     if (context.state === 'closed' && isClosedAudioError(reason)) return;
                     throw reason;
                 });
@@ -84,7 +105,7 @@ if (NativeAudioContext) {
                 };
             }
             audioContexts.add(context);
-            context.addEventListener('statechange', updateAudioHint);
+            context.addEventListener('statechange', onStateChange);
             updateAudioHint();
             return context;
         },
