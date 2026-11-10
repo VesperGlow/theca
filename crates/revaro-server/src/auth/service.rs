@@ -146,25 +146,11 @@ impl AuthService {
         }
     }
 
-    /// Override the Argon2id parameters.
-    #[must_use]
-    pub fn with_params(mut self, params: Params) -> Self {
-        self.params = params;
-        self
-    }
-
     /// Override the clock.
     #[must_use]
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
         self.limiter = LoginLimiter::with_clock(self.clock.clone());
-        self
-    }
-
-    /// Override the login limiter (used by tests to inject a clock).
-    #[must_use]
-    pub fn with_limiter(mut self, limiter: LoginLimiter) -> Self {
-        self.limiter = limiter;
         self
     }
 

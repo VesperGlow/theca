@@ -7,7 +7,7 @@
 //! Rust workspace removes, so they now live here and both ends call the same
 //! functions.
 
-use crate::model::{File, FileKind, FileStatus};
+use crate::model::File;
 
 /// Extensions treated as video regardless of the stored MIME type.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -126,7 +126,7 @@ pub fn is_epub_name(name: &str) -> bool {
 /// True when the file is a ready, editable text document within the size cap.
 #[must_use]
 pub fn is_editable(file: &File) -> bool {
-    is_ready_file(file)
+    file.is_ready_file()
         && file.size <= crate::limits::MAX_DOCUMENT_BYTES as i64
         && is_editable_name(&file.name)
 }
@@ -134,13 +134,13 @@ pub fn is_editable(file: &File) -> bool {
 /// True when the file is a ready, openable book within the size cap.
 #[must_use]
 pub fn is_book(file: &File) -> bool {
-    is_ready_file(file) && is_book_name(&file.name)
+    file.is_ready_file() && is_book_name(&file.name)
 }
 
 /// True when the file is a ready image.
 #[must_use]
 pub fn is_image(file: &File) -> bool {
-    if !is_ready_file(file) {
+    if !file.is_ready_file() {
         return false;
     }
     let mime = response_mime(file).to_ascii_lowercase();
@@ -156,7 +156,7 @@ pub fn is_image(file: &File) -> bool {
 /// True when the file is a ready video.
 #[must_use]
 pub fn is_video(file: &File) -> bool {
-    if !is_ready_file(file) {
+    if !file.is_ready_file() {
         return false;
     }
     response_mime(file)
@@ -168,7 +168,7 @@ pub fn is_video(file: &File) -> bool {
 /// True when the file is a ready audio file.
 #[must_use]
 pub fn is_audio(file: &File) -> bool {
-    if !is_ready_file(file) {
+    if !file.is_ready_file() {
         return false;
     }
     response_mime(file)
@@ -188,10 +188,6 @@ pub fn is_previewable(file: &File) -> bool {
         mime.as_str(),
         "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "image/avif"
     )
-}
-
-fn is_ready_file(file: &File) -> bool {
-    file.kind == FileKind::File && file.status == FileStatus::Ready
 }
 
 /// MIME types that must never be served with an executable interpretation from

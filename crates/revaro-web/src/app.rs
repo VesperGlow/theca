@@ -51,32 +51,21 @@ fn App() -> impl IntoView {
     });
     connect.run(());
 
-    let on_login = {
-        let session = session;
-        Callback::new(move |profile: Session| session.set(Some(profile)))
-    };
+    let on_login = Callback::new(move |profile: Session| session.set(Some(profile)));
     let on_logout = Callback::new(move |(): ()| {
         crate::modules::files::flush_drafts();
         crate::modules::files::clear_drafts();
         crate::modules::books::clear_reader_cache();
         session.set(None);
     });
-    let on_username_changed = {
-        let login_username = login_username;
-        Callback::new(move |username: String| login_username.set(username))
-    };
-    let on_password_changed = {
-        let session = session;
-        let login_username = login_username;
-        let login_notice = login_notice;
-        Callback::new(move |username: String| {
-            login_username.set(username);
-            login_notice.set("密码已更新，请重新登录".to_owned());
-            crate::modules::books::clear_reader_cache();
-            crate::modules::files::clear_drafts();
-            session.set(None);
-        })
-    };
+    let on_username_changed = Callback::new(move |username: String| login_username.set(username));
+    let on_password_changed = Callback::new(move |username: String| {
+        login_username.set(username);
+        login_notice.set("密码已更新，请重新登录".to_owned());
+        crate::modules::books::clear_reader_cache();
+        crate::modules::files::clear_drafts();
+        session.set(None);
+    });
 
     view! {
         {move || {
@@ -100,9 +89,9 @@ fn App() -> impl IntoView {
                 view! {
                     <ContentShell
                         session=profile
-                        on_logout=on_logout.clone()
-                        on_username_changed=on_username_changed.clone()
-                        on_password_changed=on_password_changed.clone()
+                        on_logout=on_logout
+                        on_username_changed=on_username_changed
+                        on_password_changed=on_password_changed
                     />
                 }
                 .into_any()
@@ -111,7 +100,7 @@ fn App() -> impl IntoView {
                     <LoginView
                         username=login_username
                         notice=login_notice
-                        on_success=on_login.clone()
+                        on_success=on_login
                     />
                 }
                 .into_any()

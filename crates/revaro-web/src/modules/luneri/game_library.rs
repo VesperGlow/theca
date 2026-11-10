@@ -495,7 +495,7 @@ fn GameEditor(
             <form on:submit=move |event|{event.prevent_default();save.run(());}>
                 <div class="game-editor-content">
                     <label>"游戏名称"<input aria-label="游戏名称" required maxlength="80" disabled=move ||busy.get() prop:value=move ||name.get() on:input=move |e|name.set(event_target_value(&e)) /></label>
-                    <div class="game-source-heading"><strong>"游戏源文件"</strong><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|picker.update(|v|*v=!*v)>"选择 ZIP / 7z / 目录"</button></div>
+                    <div class="game-source-heading"><strong>"游戏源文件"</strong><button type="button" class="secondary" disabled=move ||busy.get() on:click=move |_|picker.update(|v|*v = !*v)>"选择 ZIP / 7z / 目录"</button></div>
                     <p class="game-source-name">{move ||if source_name.get().is_empty(){"从现有文件中选择，无需再次上传。".to_owned()}else{source_name.get()}}</p>
                     <Show when=move ||picker.get()><div class="game-source-picker"><div class="game-source-path"><button type="button" disabled=move ||trail.get().is_empty() ||inspecting.get() on:click=move |_|{let mut path=trail.get_untracked();path.pop();folder.set(path.last().map(|(id,_)|id.clone()).unwrap_or_else(||revaro_core::ids::ROOT_ID.to_owned()));trail.set(path);}>{icons::arrow_left()}"上一级"</button><span>{move ||format!("文件 / {}",trail.get().iter().map(|(_,n)|n.as_str()).collect::<Vec<_>>().join(" / "))}</span></div>
                         <Show when=move ||!trail.get().is_empty()><button class="secondary game-select-directory" type="button" disabled=move ||inspecting.get() on:click=move |_|select.run(folder.get_untracked())>"关联当前游戏目录"</button></Show>

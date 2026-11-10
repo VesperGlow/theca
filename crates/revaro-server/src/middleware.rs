@@ -151,9 +151,6 @@ pub fn same_origin(base_url: &str, origin: &str) -> bool {
     }
 }
 
-/// The status code the origin guard uses, named so tests can assert on it.
-pub const ORIGIN_GUARD_STATUS: StatusCode = StatusCode::FORBIDDEN;
-
 #[cfg(test)]
 mod tests {
     use super::*;

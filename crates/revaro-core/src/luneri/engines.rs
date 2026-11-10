@@ -10,9 +10,25 @@ pub struct Engine {
     pub key_config: bool,
 }
 
-mod kirikiri;
-mod siglus;
-pub const ENGINES: &[Engine] = &[kirikiri::ADAPTER, siglus::ADAPTER];
+pub const KIRIKIRI: Engine = Engine {
+    id: "kirikiri2",
+    label: "Kirikiri2",
+    player: "kirikiri2/index.html",
+    entries: &[],
+    extension: Some(".xp3"),
+    key_config: false,
+};
+
+pub const SIGLUS: Engine = Engine {
+    id: "siglus",
+    label: "SiglusEngine",
+    player: "siglus/index.html",
+    entries: &["scene.pck", "scene.chs"],
+    extension: None,
+    key_config: true,
+};
+
+pub const ENGINES: &[Engine] = &[KIRIKIRI, SIGLUS];
 
 pub fn find(id: &str) -> Option<&'static Engine> {
     ENGINES.iter().find(|engine| engine.id == id)

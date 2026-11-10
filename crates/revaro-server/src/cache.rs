@@ -105,11 +105,6 @@ impl CacheLoadError {
         Self::new(CacheLoadKind::NotFound, message)
     }
 
-    /// Construct a size-bound failure.
-    pub fn too_large(message: impl Into<String>) -> Self {
-        Self::new(CacheLoadKind::TooLarge, message)
-    }
-
     /// The classification selected by the feature loader.
     #[must_use]
     pub fn kind(&self) -> CacheLoadKind {
@@ -161,15 +156,6 @@ impl CacheError {
     #[must_use]
     pub fn is_loader_not_found(&self) -> bool {
         matches!(self, Self::Loader(error) if error.kind() == CacheLoadKind::NotFound)
-    }
-
-    /// Return the feature loader error, when this is a loader failure.
-    #[must_use]
-    pub fn loader_error(&self) -> Option<&CacheLoadError> {
-        match self {
-            Self::Loader(error) => Some(error),
-            _ => None,
-        }
     }
 }
 

@@ -739,9 +739,6 @@ pub fn VideoPlayer(
         }
     });
 
-    let download_for_menu = on_download.clone();
-    let move_for_menu = on_move.clone();
-    let copy_for_menu = on_copy.clone();
     view! {
         <div
             node_ref=shell
@@ -777,10 +774,7 @@ pub fn VideoPlayer(
             </video>
             <div class="video-top-shade" class:visible=move || controls_visible.get() || !playing.get() inert=move || !controls_visible.get() && playing.get()>
                 <div class="video-title-group">
-                    <button class="video-back" type="button" aria-label="退出播放" on:click={
-                        let on_close = on_close.clone();
-                        move |_| on_close.run(())
-                    }>{icons::chevron_left()}</button>
+                    <button class="video-back" type="button" aria-label="退出播放" on:click=move |_| on_close.run(())>{icons::chevron_left()}</button>
                     <strong title=item_name.clone()>{item_name.clone()}</strong>
                 </div>
             </div>
@@ -826,15 +820,15 @@ pub fn VideoPlayer(
                         </select></label>
                         <label class="video-setting video-mobile-volume"><span>"音量"</span><input type="range" min="0" max="1" step="0.01" aria-label="音量" prop:value=move || effective_volume().to_string() on:input=change_volume /></label>
                         <button type="button" data-close-menu="true" on:click={
-                            let on_download = download_for_menu.clone(); let item = item.clone();
+                            let item = item.clone();
                             move |_| on_download.run(item.clone())
                         }>{icons::download()}<span>"下载"</span></button>
                         <button type="button" data-close-menu="true" on:click={
-                            let on_move = move_for_menu.clone(); let item = item.clone();
+                            let item = item.clone();
                             move |_| on_move.run(item.clone())
                         }>{icons::move_icon()}<span>"移动"</span></button>
                         <button type="button" data-close-menu="true" on:click={
-                            let on_copy = copy_for_menu.clone(); let item = item.clone();
+                            let item = item.clone();
                             move |_| on_copy.run(item.clone())
                         }>{icons::copy()}<span>"复制"</span></button>
                         <p class="media-detail">"原始文件播放"</p>
