@@ -295,12 +295,23 @@ pub(crate) async fn static_response(
 }
 
 async fn isolation(request: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let path = request.uri().path();
+    let is_runtime_object = path.contains("/runtime/");
+    let cache_control = if is_runtime_object {
+        if path.starts_with("/g/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "private, max-age=31536000, immutable"
+        }
+    } else {
+        "no-store"
+    };
     let mut response = next.run(request).await;
     for (name, value) in [
         ("cross-origin-opener-policy", "same-origin"),
         ("cross-origin-embedder-policy", "require-corp"),
         ("cross-origin-resource-policy", "same-origin"),
-        ("cache-control", "no-store"),
+        ("cache-control", cache_control),
         ("referrer-policy", "no-referrer"),
         ("x-robots-tag", "noindex, nofollow, noarchive"),
     ] {

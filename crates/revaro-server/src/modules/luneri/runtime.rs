@@ -74,6 +74,63 @@ pub(crate) fn is_source(file: &File) -> bool {
     file.mime_type == SOURCE_MIME
 }
 
+pub(crate) fn is_boot_asset(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    if lower == "gameexe.dat"
+        || lower == "gameexe.chs"
+        || lower == "scene.pck"
+        || lower == "scene.chs"
+        || lower.ends_with(".xp3")
+    {
+        return true;
+    }
+    if lower.ends_with(".ini")
+        || lower.ends_with(".cfg")
+        || lower.ends_with(".dbs")
+        || lower.ends_with(".tcr")
+        || lower.ends_with(".cgm")
+        || lower.ends_with(".def")
+        || lower.ends_with(".tbl")
+        || lower.ends_with(".json")
+    {
+        return true;
+    }
+    if lower.ends_with(".ttf")
+        || lower.ends_with(".otf")
+        || lower.ends_with(".fon")
+        || lower.ends_with(".woff")
+        || lower.ends_with(".woff2")
+        || lower.contains("/font")
+        || lower.starts_with("font")
+    {
+        return true;
+    }
+    if lower.ends_with("system.tjs")
+        || lower.ends_with("initialize.tjs")
+        || lower.ends_with("startup.tjs")
+        || lower.ends_with("first.ks")
+        || lower.ends_with("title.ks")
+        || lower.ends_with("config.tjs")
+        || lower.ends_with("init.ks")
+    {
+        return true;
+    }
+    lower.contains("_sys_")
+        || lower.contains("__sys_")
+        || lower.contains("_mw")
+        || lower.contains("_mm")
+        || lower.contains("system")
+        || lower.contains("menu")
+        || lower.contains("logo")
+        || lower.contains("title")
+        || lower.contains("button")
+        || lower.contains("btn")
+        || lower.contains("window")
+        || lower.contains("cursor")
+        || lower.contains("dialog")
+        || lower.contains("caution")
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Resource {
     pub path: String,
@@ -489,13 +546,19 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
             rt: &rt,
             id: &id,
             resources: Vec::new(),
+            boot_block: Vec::new(),
+            boot_pending: Vec::new(),
             block: Vec::new(),
             pending: Vec::new(),
             bytes: 0,
             total: 0,
         };
         if let Some(mut files) = directory {
-            files.sort_by(|a, b| a.0.cmp(&b.0));
+            files.sort_by(|a, b| {
+                let p_a = if is_boot_asset(&a.0) { 0 } else { 1 };
+                let p_b = if is_boot_asset(&b.0) { 0 } else { 1 };
+                p_a.cmp(&p_b).then_with(|| a.0.cmp(&b.0))
+            });
             validate_directory_names(&files.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>())?;
             writer.total = files.len();
             for (path, file) in files {
@@ -575,7 +638,13 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
             }
             let names = normalize_names(names)?;
             writer.total = names.len();
-            for (i, path) in indices.into_iter().zip(names) {
+            let mut pairs: Vec<_> = indices.into_iter().zip(names).collect();
+            pairs.sort_by(|a, b| {
+                let p_a = if is_boot_asset(&a.1) { 0 } else { 1 };
+                let p_b = if is_boot_asset(&b.1) { 0 } else { 1 };
+                p_a.cmp(&p_b).then_with(|| a.1.cmp(&b.1))
+            });
+            for (i, path) in pairs {
                 let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
                 writer.add(path, entry.size(), &mut entry)?;
             }
@@ -632,6 +701,8 @@ struct Builder<'a> {
     rt: &'a tokio::runtime::Handle,
     id: &'a str,
     resources: Vec<Resource>,
+    boot_block: Vec<u8>,
+    boot_pending: Vec<(String, usize, usize, String, u32)>,
     block: Vec<u8>,
     pending: Vec<(String, usize, usize, String, u32)>,
     bytes: u64,
@@ -687,12 +758,21 @@ impl Builder<'_> {
             let hash = revaro_core::keys::sha256_hex(&bytes);
             let crc = crc32fast::hash(&bytes);
             if bytes.len() <= SMALL {
-                if self.block.len() + bytes.len() > BLOCK {
-                    self.flush()?
+                if is_boot_asset(&path) {
+                    if self.boot_block.len() + bytes.len() > BLOCK {
+                        self.flush_boot()?;
+                    }
+                    self.boot_pending
+                        .push((path, self.boot_block.len(), bytes.len(), hash, crc));
+                    self.boot_block.extend(bytes);
+                } else {
+                    if self.block.len() + bytes.len() > BLOCK {
+                        self.flush_general()?;
+                    }
+                    self.pending
+                        .push((path, self.block.len(), bytes.len(), hash, crc));
+                    self.block.extend(bytes);
                 }
-                self.pending
-                    .push((path, self.block.len(), bytes.len(), hash, crc));
-                self.block.extend(bytes);
             } else {
                 let object = self.publish(&bytes)?;
                 self.resources.push(Resource {
@@ -709,7 +789,7 @@ impl Builder<'_> {
         // A tiny delay bounds disk/CPU pressure without creating extra workers.
         std::thread::sleep(std::time::Duration::from_millis(2));
         let id = self.id.to_owned();
-        let completed = self.resources.len() + self.pending.len();
+        let completed = self.resources.len() + self.boot_pending.len() + self.pending.len();
         let total = self.total;
         self.rt
             .block_on(self.state.db.call(move |c| {
@@ -721,7 +801,27 @@ impl Builder<'_> {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    fn flush(&mut self) -> Result<(), String> {
+    fn flush_boot(&mut self) -> Result<(), String> {
+        if self.boot_pending.is_empty() {
+            return Ok(());
+        }
+        let object = self.publish(&self.boot_block)?;
+        let total = self.boot_block.len() as u64;
+        for (path, offset, size, sha256, crc) in self.boot_pending.drain(..) {
+            self.resources.push(Resource {
+                path,
+                size: size as u64,
+                sha256,
+                crc,
+                object: object.clone(),
+                offset: offset as u64,
+                total,
+            });
+        }
+        self.boot_block.clear();
+        Ok(())
+    }
+    fn flush_general(&mut self) -> Result<(), String> {
         if self.pending.is_empty() {
             return Ok(());
         }
@@ -739,6 +839,11 @@ impl Builder<'_> {
             });
         }
         self.block.clear();
+        Ok(())
+    }
+    fn flush(&mut self) -> Result<(), String> {
+        self.flush_boot()?;
+        self.flush_general()?;
         Ok(())
     }
 }
@@ -822,5 +927,17 @@ mod tests {
         ] {
             assert!(normalize_names(names).is_err());
         }
+    }
+    #[test]
+    fn boot_assets_recognize_configs_fonts_scripts_and_ui() {
+        assert!(is_boot_asset("Gameexe.dat"));
+        assert!(is_boot_asset("data.xp3"));
+        assert!(is_boot_asset("dat/mode.cgm"));
+        assert!(is_boot_asset("fonts/simsun.ttf"));
+        assert!(is_boot_asset("g00/__sys_mw01c01.g00"));
+        assert!(is_boot_asset("system/initialize.tjs"));
+        assert!(is_boot_asset("first.ks"));
+        assert!(!is_boot_asset("bgimage/bg001.png"));
+        assert!(!is_boot_asset("voice/v0001.ogg"));
     }
 }

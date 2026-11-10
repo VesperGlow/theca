@@ -1140,7 +1140,7 @@
                 case 'runtime': {
                     const first = e.offset + pos, last = first + len - 1;
                     const resp = await fetch(e.url, { headers: { Range: `bytes=${first}-${last}`,
-                        'If-Match': e.etag }, cache: 'no-store' });
+                        'If-Match': e.etag }, cache: 'default' });
                     const range = resp.headers.get('Content-Range');
                     if (resp.status !== 206 || range !== `bytes ${first}-${last}/${e.total}` ||
                         resp.headers.get('ETag') !== e.etag)
