@@ -16,3 +16,5 @@ coverage.out
 
 # Local test output and demo material
 .demo-shots/
+*.7z
+*.zip
