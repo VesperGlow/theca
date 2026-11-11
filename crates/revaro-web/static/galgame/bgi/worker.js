@@ -35,17 +35,21 @@ function fetchRange(url, start, end, etag) {
     console.error(`[bgi worker] fetchRange FAILED status=${xhr.status} for ${url} bytes=${start}-${end}`);
     throw new Error(`Sync Range read failed (${xhr.status}) for ${url}: bytes=${start}-${end}`);
   }
-  const bytes = new Uint8Array(xhr.response || new ArrayBuffer(0));
+  let bytes = new Uint8Array(xhr.response || new ArrayBuffer(0));
+  if (xhr.status === 200 && (start > 0 || end < bytes.length - 1)) {
+    bytes = bytes.subarray(start, end + 1);
+  }
   return bytes;
 }
 
 function fetchFull(file) {
-  const targetUrl = file.url || archiveUrl;
-  const fileOffset = file.offset || 0;
+  const targetUrl = file.url || file.runtime?.url || archiveUrl;
+  const fileOffset = file.offset ?? file.runtime?.offset ?? 0;
+  const etag = file.etag || (file.runtime?.object ? `"${file.runtime.object}"` : null);
   if (file.method === 0 || file.method == null) {
-    return fetchRange(targetUrl, fileOffset, fileOffset + file.size - 1, file.etag);
+    return fetchRange(targetUrl, fileOffset, fileOffset + file.size - 1, etag);
   }
-  const packed = fetchRange(targetUrl, fileOffset, fileOffset + file.packed - 1, file.etag);
+  const packed = fetchRange(targetUrl, fileOffset, fileOffset + file.packed - 1, etag);
   const inflate = (typeof self.fflate !== "undefined" && self.fflate.inflateSync)
     || (typeof fflate !== "undefined" && fflate.inflateSync);
   if (inflate) {
@@ -87,9 +91,10 @@ globalThis.ethornellReadAt = (id, offset, out) => {
     let block = blockCache.get(blockKey);
     if (!block) {
       const readEnd = Math.min(file.size, blockStart + BLOCK_SIZE) - 1;
-      const targetUrl = file.url || archiveUrl;
-      const fileOffset = file.offset || 0;
-      block = fetchRange(targetUrl, fileOffset + blockStart, fileOffset + readEnd, file.etag);
+      const targetUrl = file.url || file.runtime?.url || archiveUrl;
+      const fileOffset = file.offset ?? file.runtime?.offset ?? 0;
+      const etag = file.etag || (file.runtime?.object ? `"${file.runtime.object}"` : null);
+      block = fetchRange(targetUrl, fileOffset + blockStart, fileOffset + readEnd, etag);
       if (blockCache.size >= MAX_BLOCKS) {
         const oldest = blockCache.keys().next().value;
         blockCache.delete(oldest);
@@ -245,7 +250,7 @@ async function start(message) {
   // Preload small system files if present for instant startup
   for (let i = 0; i < files.length; i++) {
     const p = files[i].path.toLowerCase();
-    if (p === "system.arc" || p === "sysprg.arc" || p === "ipl._bp") {
+    if (p === "system.arc" || p === "sysprg.arc" || p === "ipl._bp" || p === "bgi.hvl" || p === "version.pak") {
       try {
         console.log(`[bgi worker] pre-warming ${p}...`);
         memoryFiles.set(i, fetchFull(files[i]));

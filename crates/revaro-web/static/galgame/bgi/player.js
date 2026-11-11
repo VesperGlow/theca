@@ -109,19 +109,26 @@ async function systemFont() {
 }
 
 async function chooseFont(entries, archiveUrl) {
-  // 1. Check if the game archive contains a font file (.ttf / .otf / .ttc)
+  // 1. Check if the game entries contain a font file (.ttf / .otf / .ttc)
   // Sort font files so the largest font (with the most complete CJK glyph set) is chosen first
   const fontFiles = entries
     .filter((e) => !e.path.includes("/") && /\.(ttf|otf|ttc)$/i.test(e.path))
     .sort((a, b) => (b.size || 0) - (a.size || 0));
   for (const fontFile of fontFiles) {
-    const start = fontFile.offset || 0;
+    const start = fontFile.offset ?? fontFile.runtime?.offset ?? 0;
     const end = start + fontFile.size - 1;
     const headers = { Range: `bytes=${start}-${end}` };
-    if (fontFile.etag) headers["If-Match"] = fontFile.etag;
-    const resp = await fetch(fontFile.url || archiveUrl, { headers });
+    const etag = fontFile.etag || (fontFile.runtime?.object ? `"${fontFile.runtime.object}"` : null);
+    if (etag) headers["If-Match"] = etag;
+    const targetUrl = fontFile.url || fontFile.runtime?.url || archiveUrl;
+    if (!targetUrl) continue;
+    const resp = await fetch(targetUrl, { headers });
     if (resp.ok || resp.status === 206) {
-      return await resp.arrayBuffer();
+      let buf = await resp.arrayBuffer();
+      if (resp.status === 200 && (start > 0 || end < buf.byteLength - 1)) {
+        buf = buf.slice(start, end + 1);
+      }
+      return buf;
     }
   }
 

@@ -118,7 +118,7 @@ async fn manifest(
         meta["archive"] = serde_json::Value::Null;
         meta["entries"] = serde_json::Value::Array(source.resources.into_iter().map(|r| {
             let url = format!("/g/{token}/runtime/{}", r.object);
-            serde_json::json!({"path":r.path,"size":r.size,"url":url,
+            serde_json::json!({"path":r.path,"size":r.size,"packed":r.size,"offset":r.offset,"method":0,"crc":r.crc,"total":r.total,"etag":format!("\"{}\"",r.object),"url":url,"direct":true,
                 "runtime":{"url":url,"offset":r.offset,"total":r.total,"size":r.size,"sha256":r.sha256,"object":r.object}})
         }).collect());
     }
@@ -797,6 +797,9 @@ mod tests {
         assert_eq!(meta["save_space"], "revaro-bgi-legacy");
         assert_eq!(meta["directory"], true);
         assert_eq!(meta["entries"][0]["path"], "system.arc");
+        assert_eq!(meta["entries"][0]["offset"], 0);
+        assert_eq!(meta["entries"][0]["direct"], true);
+        assert_eq!(meta["entries"][0]["etag"], format!("\"{object}\""));
 
         let url = meta["entries"][0]["url"].as_str().unwrap();
         let resp = request(&state, "GET", url, None, None, Some("bytes=0-3")).await;
