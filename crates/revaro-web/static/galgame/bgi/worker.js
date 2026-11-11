@@ -198,6 +198,7 @@ function drainEvents() {
 
 let frameCount = 0;
 let lastAudioPump = 0;
+let hasActiveAudio = false;
 const dummyAudioChunk = new Float32Array(512);
 
 function frame(now) {
@@ -207,9 +208,10 @@ function frame(now) {
     if (frameCount % 60 === 1) {
       console.log(`[bgi worker] frame #${frameCount}, now=${Math.round(now)}`);
     }
-    // Continuously pump audio if AudioWorklet is not driving it (e.g. headless, muted, suspended),
+    // Only pump dummy audio if AudioWorklet is NOT driving it (e.g. headless, muted, or suspended for >1s),
     // preventing Kira's command queue from overflowing (128 commands max).
-    if (now - lastAudioPump > 30) {
+    // NEVER steal audio frames while AudioWorklet is actively requesting sound!
+    if (!hasActiveAudio || (now - lastAudioPump > 1000)) {
       lastAudioPump = now;
       renderAudio(dummyAudioChunk);
     }
@@ -276,8 +278,10 @@ async function start(message) {
 
   if (message.audioPort) {
     message.audioPort.onmessage = (event) => {
+      hasActiveAudio = true;
       lastAudioPump = performance.now();
-      const chunk = new Float32Array(event.data * 2);
+      const frames = event.data;
+      const chunk = new Float32Array(frames * 2);
       renderAudio(chunk);
       message.audioPort.postMessage(chunk, [chunk.buffer]);
     };
