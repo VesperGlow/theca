@@ -502,8 +502,15 @@ pub(crate) async fn process_next(s: &Arc<AppState>) -> Result<(), String> {
             let game_id = id.clone();
             let _ = state.db.call(move |c| {
                 let tx = c.transaction()?;
+                let is_source: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM games g JOIN files f ON f.id=g.file_id WHERE g.id=?1 AND f.mime_type=?2)",
+                    rusqlite::params![game_id, SOURCE_MIME],
+                    |r| r.get(0),
+                )?;
                 tx.execute("UPDATE game_runtimes SET status='failed',manifest=NULL,error=?2,updated_at=?3 WHERE game_id=?1",params![game_id,error,revaro_core::Timestamp::now().to_rfc3339()])?;
-                tx.execute("DELETE FROM game_runtime_objects WHERE game_id=?1",[game_id])?;
+                if !is_source {
+                    tx.execute("DELETE FROM game_runtime_objects WHERE game_id=?1",[game_id])?;
+                }
                 Ok(tx.commit()?)
             }).await;
         }
@@ -527,7 +534,14 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
         return Err("此版本仅预处理 Siglus/KiriKiri2/BGI".into());
     }
     if is_source(&file) {
-        return Err("独立运行资源不能作为压缩包重新预处理".into());
+        let id_owned = id.to_owned();
+        s.db.call(move |c| {
+            Ok(c.execute(
+                "UPDATE game_runtimes SET status='ready',completed=total,error=NULL,updated_at=?2 WHERE game_id=?1",
+                params![id_owned, revaro_core::Timestamp::now().to_rfc3339()],
+            )?)
+        }).await.map_err(|e| e.to_string())?;
+        return Ok(());
     }
     let version = source_version(s, &file).await.map_err(|e| e.to_string())?;
     let id_owned = id.to_owned();

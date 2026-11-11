@@ -106,12 +106,37 @@ async fn manifest(
         "content_version": resource_version(&game.file), "archive_size": game.file.size,
     });
     if super::runtime::is_source(&game.file) {
-        let source = super::runtime::read_source(&state, &game.file).await?;
-        if source.engine != game.engine || !matches!(game.engine.as_str(), "kirikiri2" | "bgi") {
+        let mut source = super::runtime::read_source(&state, &game.file).await?;
+        if source.engine != game.engine
+            || !matches!(game.engine.as_str(), "kirikiri2" | "bgi" | "siglus")
+        {
             return Err(ApiError::bad_request("游戏分享与运行资源引擎不匹配"));
         }
-        if let Some(space) = source.legacy_save_space {
+        let file_id = game.file.id.clone();
+        let engine = game.engine.clone();
+        if let Ok(Some(id)) = state
+            .db
+            .call_api(move |c| {
+                c.query_row(
+                    "SELECT id FROM games WHERE file_id=?1 AND engine=?2",
+                    rusqlite::params![file_id, engine],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|_| ApiError::internal("游戏查询失败"))
+            })
+            .await
+        {
+            resolve_runtime_resources(&state.store, &id, &mut source.resources);
+        }
+        if let Some(ref space) = source.legacy_save_space {
             meta["save_space"] = serde_json::json!(space);
+        }
+        if game.engine == "siglus" {
+            meta["startup"] =
+                serde_json::json!(super::runtime::startup_paths(&source, &game.entry));
+            meta["startup_scene"] =
+                serde_json::json!(super::runtime::startup_scene_paths(&source, &game.entry));
         }
         meta["directory"] = serde_json::json!(true);
         meta["runtime_only"] = serde_json::json!(true);
@@ -132,12 +157,12 @@ async fn share_runtime_object(
 ) -> Result<Response, ApiError> {
     let game = lookup(&s, &token).await?;
     if !super::runtime::is_source(&game.file)
-        || !matches!(game.engine.as_str(), "kirikiri2" | "bgi")
+        || !matches!(game.engine.as_str(), "kirikiri2" | "bgi" | "siglus")
     {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
-    let source = super::runtime::read_source(&s, &game.file).await?;
-    if source.engine != game.engine || !source.resources.iter().any(|r| r.object == object) {
+    let mut source = super::runtime::read_source(&s, &game.file).await?;
+    if source.engine != game.engine {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
     let file_id = game.file.id.clone();
@@ -154,6 +179,14 @@ async fn share_runtime_object(
             .ok_or_else(|| ApiError::not_found("游戏运行资源不存在"))
         })
         .await?;
+    resolve_runtime_resources(&s.store, &id, &mut source.resources);
+    if !source
+        .resources
+        .iter()
+        .any(|r| r.object == object || r.sha256 == object)
+    {
+        return Err(ApiError::not_found("游戏运行资源不存在"));
+    }
     serve_runtime_object(s, id, object, headers).await
 }
 
@@ -384,7 +417,8 @@ async fn library_metadata(
     meta["content_version"] = serde_json::Value::String(resource_version(&f));
     meta["archive_size"] = serde_json::json!(f.size);
     if super::runtime::is_source(&f) {
-        let source = super::runtime::read_source(s, &f).await?;
+        let mut source = super::runtime::read_source(s, &f).await?;
+        resolve_runtime_resources(&s.store, &g.id, &mut source.resources);
         if let Some(ref space) = source.legacy_save_space {
             meta["legacy_save_space"] = serde_json::json!(space);
         }
@@ -500,6 +534,31 @@ async fn library_runtime_object(
     serve_runtime_object(s, game.id, object, headers).await
 }
 
+fn resolve_runtime_resources(
+    store: &crate::storage::LocalStore,
+    game_id: &str,
+    resources: &mut [super::runtime::Resource],
+) {
+    if !resources.iter().any(|r| r.object != r.sha256) {
+        return;
+    }
+    let game_hash = revaro_core::keys::sha256_hex(game_id.as_bytes());
+    let dir = store.root().join("galgame-runtime-v1").join(&game_hash);
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        let existing: std::collections::HashSet<String> = entries
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().to_string()))
+            .collect();
+        for r in resources.iter_mut() {
+            if r.object != r.sha256 && !existing.contains(&r.object) && existing.contains(&r.sha256)
+            {
+                r.object = r.sha256.clone();
+                r.offset = 0;
+                r.total = r.size;
+            }
+        }
+    }
+}
+
 async fn serve_runtime_object(
     s: Arc<AppState>,
     game_id: String,
@@ -518,7 +577,30 @@ async fn serve_runtime_object(
         revaro_core::keys::sha256_hex(game_id.as_bytes())
     );
     let query_key = key.clone();
-    let exists=s.db.call_api(move |c|c.query_row("SELECT EXISTS(SELECT 1 FROM game_runtime_objects WHERE game_id=?1 AND object_key=?2)",rusqlite::params![game_id,query_key],|r|r.get::<_,bool>(0)).map_err(|_|ApiError::internal("游戏运行资源查询失败"))).await?;
+    let query_game_id = game_id.clone();
+    let exists = s
+        .db
+        .call_api(move |c| {
+            let in_runtime_objects: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM game_runtime_objects WHERE game_id=?1 AND object_key=?2)",
+                    rusqlite::params![query_game_id, query_key],
+                    |r| r.get(0),
+                )
+                .map_err(|_| ApiError::internal("游戏运行资源查询失败"))?;
+            if in_runtime_objects {
+                return Ok(true);
+            }
+            let in_promoted_source: bool = c
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM games g JOIN files f ON f.id=g.file_id WHERE g.id=?1 AND f.mime_type=?2)",
+                    rusqlite::params![query_game_id, super::runtime::SOURCE_MIME],
+                    |r| r.get(0),
+                )
+                .map_err(|_| ApiError::internal("游戏运行资源查询失败"))?;
+            Ok(in_promoted_source)
+        })
+        .await?;
     if !exists {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
@@ -935,6 +1017,169 @@ mod tests {
                 .await
                 .status(),
             StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
+    #[tokio::test]
+    async fn promoted_siglus_falls_back_to_flat_sha256_objects_and_serves_gameexe() {
+        let state = setup().await;
+        let exe_bytes = b"siglus-gameexe-data";
+        let exe_sha = revaro_core::keys::sha256_hex(exe_bytes);
+        let scene_bytes = b"siglus-scene-data";
+        let scene_sha = revaro_core::keys::sha256_hex(scene_bytes);
+        let missing_block = "f".repeat(64);
+
+        let game_id = "einstein";
+        let game_hash = revaro_core::keys::sha256_hex(game_id.as_bytes());
+
+        // Put individual objects under their sha256 (flat files), NOT under missing_block
+        state
+            .store
+            .put(
+                &format!("galgame-runtime-v1/{game_hash}/{exe_sha}"),
+                exe_bytes,
+            )
+            .await
+            .unwrap();
+        state
+            .store
+            .put(
+                &format!("galgame-runtime-v1/{game_hash}/{scene_sha}"),
+                scene_bytes,
+            )
+            .await
+            .unwrap();
+
+        let source = serde_json::json!({
+            "format": 1,
+            "engine": "siglus",
+            "source_version": "v1",
+            "version": "v1",
+            "legacy_save_space": "revaro-einstein",
+            "resources": [
+                {
+                    "path": "Gameexe.dat",
+                    "size": exe_bytes.len(),
+                    "sha256": exe_sha,
+                    "crc": crc32fast::hash(exe_bytes),
+                    "object": missing_block,
+                    "offset": 0,
+                    "total": 1000000
+                },
+                {
+                    "path": "Scene.pck",
+                    "size": scene_bytes.len(),
+                    "sha256": scene_sha,
+                    "crc": crc32fast::hash(scene_bytes),
+                    "object": scene_sha,
+                    "offset": 0,
+                    "total": scene_bytes.len()
+                }
+            ]
+        })
+        .to_string();
+        let hash = revaro_core::keys::sha256_hex(source.as_bytes());
+        state
+            .store
+            .put("einstein-manifest", source.as_bytes())
+            .await
+            .unwrap();
+
+        state
+            .db
+            .call(move |c| {
+                c.execute(
+                    "INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) VALUES('einstein','game1','Einstein','siglus','Scene.pck','now','einstShort')",
+                    [],
+                )?;
+                // NOTE: game_runtime_objects is deliberately NOT populated to verify promoted source authorization
+                c.execute(
+                    "UPDATE files SET name='einstein.rvgame',object_key='einstein-manifest',mime_type=?1,content_hash=?2,size=?3 WHERE id='game1'",
+                    rusqlite::params![super::super::runtime::SOURCE_MIME, hash, source.len() as i64],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let cookie = Some("revaro_session=game-test-session");
+        let index =
+            json(request(&state, "GET", "/p/einstShort/index", None, cookie, None).await).await;
+        assert_eq!(index["engine"], "siglus");
+        assert_eq!(index["startup"][0], "Gameexe.dat");
+        assert_eq!(index["startup"][1], "Scene.pck");
+
+        // Verify Gameexe.dat was resolved from missing_block to exe_sha
+        let entries = index["entries"].as_array().unwrap();
+        let gameexe = entries.iter().find(|e| e["path"] == "Gameexe.dat").unwrap();
+        assert_eq!(gameexe["offset"], 0);
+        assert_eq!(gameexe["total"], exe_bytes.len());
+        assert_eq!(gameexe["packed"], exe_bytes.len());
+        assert_eq!(gameexe["etag"], format!("\"{exe_sha}\""));
+        let exe_url = gameexe["url"].as_str().unwrap();
+        assert!(exe_url.ends_with(&exe_sha));
+
+        // Test fetching Gameexe.dat via synchronous Range read
+        let range_header = format!("bytes=0-{}", exe_bytes.len() - 1);
+        let resp = request(&state, "GET", exe_url, None, cookie, Some(&range_header)).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            resp.headers()[header::CONTENT_RANGE],
+            format!("bytes 0-{}/{}", exe_bytes.len() - 1, exe_bytes.len())
+        );
+        assert_eq!(
+            resp.into_body().collect().await.unwrap().to_bytes(),
+            &exe_bytes[..]
+        );
+
+        // Also test public share route for Siglus
+        state
+            .db
+            .call(|c| {
+                c.execute(
+                    "INSERT INTO shares(file_id,token,created_at,share_type,engine,entry) VALUES('game1','einstein-share','now','galgame','siglus','Scene.pck')",
+                    [],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let manifest = json(
+            request(
+                &state,
+                "GET",
+                "/g/einstein-share/manifest",
+                None,
+                None,
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(manifest["engine"], "siglus");
+        assert_eq!(manifest["startup"][0], "Gameexe.dat");
+        let share_entries = manifest["entries"].as_array().unwrap();
+        let share_gameexe = share_entries
+            .iter()
+            .find(|e| e["path"] == "Gameexe.dat")
+            .unwrap();
+        let share_exe_url = share_gameexe["url"].as_str().unwrap();
+        assert!(share_exe_url.ends_with(&exe_sha));
+
+        let share_stream = request(
+            &state,
+            "GET",
+            share_exe_url,
+            None,
+            None,
+            Some(&range_header),
+        )
+        .await;
+        assert_eq!(share_stream.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            share_stream.into_body().collect().await.unwrap().to_bytes(),
+            &exe_bytes[..]
         );
     }
 
