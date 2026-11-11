@@ -80,7 +80,12 @@ pub(crate) fn is_boot_asset(path: &str) -> bool {
         || lower == "gameexe.chs"
         || lower == "scene.pck"
         || lower == "scene.chs"
+        || lower == "system.arc"
+        || lower == "sysprg.arc"
         || lower.ends_with(".xp3")
+        || lower.ends_with("._bp")
+        || lower.ends_with(".hvl")
+        || lower.ends_with(".pak")
     {
         return true;
     }
@@ -156,15 +161,17 @@ pub(crate) struct Manifest {
 /// can execute any game script. This plan never includes alternate language
 /// containers or guesses scene images from neighbouring filenames.
 pub(crate) fn startup_paths(manifest: &Manifest, entry: &str) -> Vec<String> {
-    let config = if entry.eq_ignore_ascii_case("scene.chs") {
-        "gameexe.chs"
+    let candidates: &[&str] = if entry.eq_ignore_ascii_case("scene.chs") {
+        &["gameexe.chs", "scene.chs"]
     } else if entry.eq_ignore_ascii_case("Scene.pck") {
-        "Gameexe.dat"
+        &["Gameexe.dat", "Scene.pck"]
+    } else if entry.eq_ignore_ascii_case("system.arc") {
+        &["system.arc", "sysprg.arc"]
     } else {
         return Vec::new();
     };
-    [config, entry]
-        .into_iter()
+    candidates
+        .iter()
         .filter_map(|candidate| {
             manifest
                 .resources
@@ -239,7 +246,9 @@ pub(crate) async fn read_source(s: &AppState, file: &File) -> Result<Manifest, A
         return Err(failure("游戏运行索引校验失败"));
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(failure)?;
-    if manifest.format != FORMAT || !matches!(manifest.engine.as_str(), "siglus" | "kirikiri2") {
+    if manifest.format != FORMAT
+        || !matches!(manifest.engine.as_str(), "siglus" | "kirikiri2" | "bgi")
+    {
         return Err(failure("不支持的游戏运行资源格式"));
     }
     validate_directory_names(
@@ -324,9 +333,9 @@ async fn requeue(
     if is_source(&file) {
         return Err(ApiError::conflict("游戏已使用独立运行资源，无需重新解压"));
     }
-    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2") {
+    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2" | "bgi") {
         return Err(ApiError::bad_request(
-            "当前预处理版本仅支持 Siglus/KiriKiri2；其他引擎继续使用原路径",
+            "当前预处理版本仅支持 Siglus/KiriKiri2/BGI；其他引擎继续使用原路径",
         ));
     }
     enqueue(&s, &id).await?;
@@ -514,8 +523,8 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
     let (game, file) = super::catalog::lookup(s, id.to_owned())
         .await
         .map_err(|e| e.to_string())?;
-    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2") {
-        return Err("此版本仅预处理 Siglus/KiriKiri2".into());
+    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2" | "bgi") {
+        return Err("此版本仅预处理 Siglus/KiriKiri2/BGI".into());
     }
     if is_source(&file) {
         return Err("独立运行资源不能作为压缩包重新预处理".into());

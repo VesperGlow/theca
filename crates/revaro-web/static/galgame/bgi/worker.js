@@ -27,18 +27,15 @@ const blockCache = new Map();
 function fetchRange(url, start, end, etag) {
   const xhr = new XMLHttpRequest();
   xhr.open("GET", url, false);
+  xhr.responseType = "arraybuffer";
   if (etag) xhr.setRequestHeader("If-Match", etag);
   xhr.setRequestHeader("Range", `bytes=${start}-${end}`);
-  xhr.overrideMimeType("text/plain; charset=x-user-defined");
   xhr.send();
-  if (xhr.status !== 206) {
+  if (xhr.status !== 206 && xhr.status !== 200) {
+    console.error(`[bgi worker] fetchRange FAILED status=${xhr.status} for ${url} bytes=${start}-${end}`);
     throw new Error(`Sync Range read failed (${xhr.status}) for ${url}: bytes=${start}-${end}`);
   }
-  const text = xhr.responseText;
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) {
-    bytes[i] = text.charCodeAt(i) & 0xff;
-  }
+  const bytes = new Uint8Array(xhr.response || new ArrayBuffer(0));
   return bytes;
 }
 
@@ -62,6 +59,10 @@ globalThis.ethornellReadAt = (id, offset, out) => {
   if (!file) throw new Error(`no file id ${id}`);
   const count = Math.min(out.length, Math.max(0, file.size - offset));
   if (count <= 0) return 0;
+
+  if (offset % (1024 * 1024) === 0 || out.length > 65536) {
+    console.log(`[bgi worker] readAt: file=${file.path} offset=${offset} len=${out.length}`);
+  }
 
   let full = memoryFiles.get(id);
   if (full) {
@@ -101,7 +102,12 @@ globalThis.ethornellReadAt = (id, offset, out) => {
 
     const inBlockOffset = curOffset - blockStart;
     const available = block.length - inBlockOffset;
+    if (available <= 0) {
+      console.error(`[bgi worker] block ${blockKey} underflow: len=${block.length}, inBlockOffset=${inBlockOffset}`);
+      break;
+    }
     const toCopy = Math.min(count - written, available);
+    if (toCopy <= 0) break;
     out.set(block.subarray(inBlockOffset, inBlockOffset + toCopy), written);
     written += toCopy;
   }
@@ -168,6 +174,7 @@ function drainEvents() {
     const event = engine.pollEvent();
     if (!event) return;
     const { kind, requestId, code, text } = event;
+    console.log("[bgi worker event]", { kind, requestId, code, text });
     event.free();
     if (kind === 5) {
       postMessage({ type: "dialog", id: requestId, payload: engine.requestPayload(requestId) });
@@ -175,19 +182,36 @@ function drainEvents() {
       postMessage({ type: "confirm", id: requestId, code, text });
     } else if (kind === 3) {
       stopped = true;
+      console.log("[bgi worker] engine closed (kind 3)");
       postMessage({ type: "closed" });
     } else if (kind === 4) {
+      console.log("[bgi worker] window title:", text);
       postMessage({ type: "title", text });
     }
   }
 }
 
+let frameCount = 0;
+let lastAudioPump = 0;
+const dummyAudioChunk = new Float32Array(512);
+
 function frame(now) {
   if (stopped) return;
   try {
+    frameCount++;
+    if (frameCount % 60 === 1) {
+      console.log(`[bgi worker] frame #${frameCount}, now=${Math.round(now)}`);
+    }
+    // Continuously pump audio if AudioWorklet is not driving it (e.g. headless, muted, suspended),
+    // preventing Kira's command queue from overflowing (128 commands max).
+    if (now - lastAudioPump > 30) {
+      lastAudioPump = now;
+      renderAudio(dummyAudioChunk);
+    }
     engine.step(now);
     drainEvents();
   } catch (error) {
+    console.error("[bgi worker] step error:", error);
     report(error);
     return;
   }
@@ -200,12 +224,15 @@ function guarded(action) {
     action();
     drainEvents();
   } catch (error) {
+    console.error("[bgi worker] guarded error:", error);
     report(error);
   }
 }
 
 async function start(message) {
+  console.log("[bgi worker] start() running, initializing wasm...");
   await init();
+  console.log("[bgi worker] wasm initialized!");
   setAudioSampleRate(message.sampleRate || 48000);
 
   saveSpace = message.saveSpace;
@@ -213,12 +240,14 @@ async function start(message) {
   files = message.entries;
 
   const listing = files.map((f) => [f.path, f.size]);
+  console.log("[bgi worker] total listing entries:", listing.length);
 
   // Preload small system files if present for instant startup
   for (let i = 0; i < files.length; i++) {
     const p = files[i].path.toLowerCase();
     if (p === "system.arc" || p === "sysprg.arc" || p === "ipl._bp") {
       try {
+        console.log(`[bgi worker] pre-warming ${p}...`);
         memoryFiles.set(i, fetchFull(files[i]));
       } catch (e) {
         console.warn(`[bgi] pre-warm ${p} failed:`, e);
@@ -227,16 +256,22 @@ async function start(message) {
   }
 
   const saves = message.saves || [];
+  console.log("[bgi worker] creating WebEngine (gbk=" + message.gbk + ")...");
   engine = new WebEngine(listing, saves, new Uint8Array(message.font), Boolean(message.gbk), Boolean(message.silent));
+  console.log("[bgi worker] WebEngine created!");
   canvas = message.canvas;
   canvas.width = message.width;
   canvas.height = message.height;
 
+  console.log("[bgi worker] creating renderer (canvas=" + message.width + "x" + message.height + ")...");
   const renderer = await createRenderer(canvas, message.width, message.height, engine.font());
+  console.log("[bgi worker] renderer created, attaching...");
   engine.attach(renderer);
+  console.log("[bgi worker] renderer attached!");
 
   if (message.audioPort) {
     message.audioPort.onmessage = (event) => {
+      lastAudioPump = performance.now();
       const chunk = new Float32Array(event.data * 2);
       renderAudio(chunk);
       message.audioPort.postMessage(chunk, [chunk.buffer]);

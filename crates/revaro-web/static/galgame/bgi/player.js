@@ -110,8 +110,11 @@ async function systemFont() {
 
 async function chooseFont(entries, archiveUrl) {
   // 1. Check if the game archive contains a font file (.ttf / .otf / .ttc)
-  const fontFile = entries.find((e) => !e.path.includes("/") && /\.(ttf|otf|ttc)$/i.test(e.path));
-  if (fontFile) {
+  // Sort font files so the largest font (with the most complete CJK glyph set) is chosen first
+  const fontFiles = entries
+    .filter((e) => !e.path.includes("/") && /\.(ttf|otf|ttc)$/i.test(e.path))
+    .sort((a, b) => (b.size || 0) - (a.size || 0));
+  for (const fontFile of fontFiles) {
     const start = fontFile.offset || 0;
     const end = start + fontFile.size - 1;
     const headers = { Range: `bytes=${start}-${end}` };
@@ -134,13 +137,19 @@ async function chooseFont(entries, archiveUrl) {
 async function startAudio() {
   const AudioCtx = globalThis.AudioContext || globalThis.webkitAudioContext;
   if (!AudioCtx) return null;
-  const context = new AudioCtx();
-  await context.audioWorklet.addModule("/galgame/bgi/audio-worklet.js");
-  const node = new AudioWorkletNode(context, "ethornell-output", { outputChannelCount: [2] });
-  node.connect(context.destination);
-  const channel = new MessageChannel();
-  node.port.postMessage({ port: channel.port1 }, [channel.port1]);
-  return { context, port: channel.port2 };
+  const timeoutPromise = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("AudioWorklet initialization timed out")), 2000),
+  );
+  const initPromise = (async () => {
+    const context = new AudioCtx();
+    await context.audioWorklet.addModule("/galgame/bgi/audio-worklet.js");
+    const node = new AudioWorkletNode(context, "ethornell-output", { outputChannelCount: [2] });
+    node.connect(context.destination);
+    const channel = new MessageChannel();
+    node.port.postMessage({ port: channel.port1 }, [channel.port1]);
+    return { context, port: channel.port2 };
+  })();
+  return await Promise.race([initPromise, timeoutPromise]);
 }
 
 // --- Dialogs ---
@@ -237,6 +246,7 @@ function inputPrompt(id, request) {
 
 (async () => {
   try {
+    console.log("[bgi player] launch routine started");
     if (!("transferControlToOffscreen" in HTMLCanvasElement.prototype)) {
       throw new Error("当前浏览器不支持 OffscreenCanvas，无法运行此引擎。请使用现代 Chrome、Edge 或 Firefox。");
     }
@@ -244,17 +254,20 @@ function inputPrompt(id, request) {
     const manifestRes = await fetch(`${gameBase}/manifest`, { cache: "no-store" });
     if (!manifestRes.ok) throw new Error(`游戏配置加载失败 (${manifestRes.status})`);
     const meta = await manifestRes.json();
+    console.log("[bgi player] manifest loaded:", meta.name);
 
     document.title = `${meta.name} · Revaro`;
 
     let entries = meta.entries;
     if (!entries) {
+      console.log("[bgi player] fetching index...");
       const indexRes = await fetch(`${gameBase}/index`, { cache: "no-store" });
       if (!indexRes.ok) throw new Error(`游戏索引加载失败 (${indexRes.status})`);
       const indexMeta = await indexRes.json();
       entries = indexMeta.entries;
       meta.entries = entries;
     }
+    console.log("[bgi player] entries loaded, count:", entries.length);
 
     if (globalThis.RevaroCloudSaves) {
       await globalThis.RevaroCloudSaves.prepare(meta);
@@ -267,8 +280,10 @@ function inputPrompt(id, request) {
       });
     }
 
+    console.log("[bgi player] loading saves and choosing font...");
     const saves = await loadAllSaves(meta.save_space);
     const font = await chooseFont(entries, meta.archive || `${gameBase}/archive`);
+    console.log("[bgi player] font loaded, bytes:", font.byteLength);
 
     audio = await startAudio().catch((err) => {
       console.warn("[bgi audio] unavailable:", err);
@@ -288,6 +303,7 @@ function inputPrompt(id, request) {
       window.addEventListener("keydown", resume);
     }
 
+    console.log("[bgi player] transferring canvas to offscreen...");
     const offscreen = canvas.transferControlToOffscreen();
     worker = new Worker("/galgame/bgi/worker.js", { type: "module" });
 
@@ -295,10 +311,12 @@ function inputPrompt(id, request) {
       const msg = event.data;
       switch (msg.type) {
         case "started":
+          console.log("[bgi player] received started from worker!");
           loading.hidden = true;
           canvas.focus();
           break;
         case "error":
+          console.error("[bgi player] received error from worker:", msg.message);
           fail(msg.message);
           break;
         case "save_write":
@@ -316,6 +334,9 @@ function inputPrompt(id, request) {
         case "title":
           document.title = `${msg.text} · Revaro`;
           break;
+        case "closed":
+          console.warn("[bgi player] worker requested close!");
+          break;
       }
     };
 
@@ -326,6 +347,11 @@ function inputPrompt(id, request) {
     const transfer = [offscreen];
     if (audio?.port) transfer.push(audio.port);
 
+    const hasChineseChars = /[\u4e00-\u9fff]/.test(meta.name || "")
+      || entries.some((e) => /[\u4e00-\u9fff]/.test(e.path) || /himanatu2|gbk|chs|sc/i.test(e.path));
+    const isGbk = meta.gbk ?? (meta.key_config ? /gbk|cp936/i.test(meta.key_config) : hasChineseChars);
+
+    console.log("[bgi player] posting start message to worker (gbk=" + isGbk + ")...");
     worker.postMessage({
       type: "start",
       saveSpace: meta.save_space,
@@ -333,7 +359,7 @@ function inputPrompt(id, request) {
       entries,
       saves,
       font,
-      gbk: false,
+      gbk: Boolean(isGbk),
       silent: false,
       sampleRate: audio?.context.sampleRate || 48000,
       canvas: offscreen,

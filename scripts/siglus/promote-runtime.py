@@ -49,11 +49,11 @@ def promote(db_path, root, game_id, apply=False):
             raise ValueError("Game or ready runtime not found")
         if row["mime_type"] == MIME:
             return {"name": row["game_name"], "status": "already_promoted"}
-        if row["engine"] not in ("siglus", "kirikiri2") or row["kind"] != "file" or not row["name"].lower().endswith(".zip") or row["status"] != "ready":
-            raise ValueError("Only ready Siglus/KiriKiri ZIPs can be promoted")
+        if row["engine"] not in ("siglus", "kirikiri2", "bgi") or row["kind"] != "file" or not row["name"].lower().endswith(".zip") or row["status"] != "ready":
+            raise ValueError("Only ready Siglus/KiriKiri/BGI ZIPs can be promoted")
         def shares_compatible():
             shares = c.execute("SELECT share_type,engine,entry FROM shares WHERE file_id=?", (row["file_id"],)).fetchall()
-            return not shares or (row["engine"] == "kirikiri2" and all(
+            return not shares or (row["engine"] in ("kirikiri2", "bgi") and all(
                 share["share_type"] == "galgame" and share["engine"] == row["engine"]
                 and share["entry"].lower() == row["entry"].lower() for share in shares))
         # Preserve other users of the source rather than silently breaking them.
@@ -76,7 +76,7 @@ def promote(db_path, root, game_id, apply=False):
             if len(digest) != 64 or any(ch not in "0123456789abcdef" for ch in digest):
                 raise ValueError("Invalid object digest")
             groups[digest].append(r)
-        if row["entry"].lower() not in names or (row["engine"] == "siglus" and not {"gameexe.dat", "gameexe.chs"} & names):
+        if row["entry"].lower() not in names or (row["engine"] == "siglus" and not {"gameexe.dat", "gameexe.chs"} & names) or (row["engine"] == "bgi" and "system.arc" not in names):
             raise ValueError("Required startup resources missing")
         prefix = "galgame-runtime-v1/" + sha(game_id.encode()) + "/"
         registered = {r[0] for r in c.execute("SELECT object_key FROM game_runtime_objects WHERE game_id=?", (game_id,))}
