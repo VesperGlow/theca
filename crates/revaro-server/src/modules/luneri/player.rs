@@ -159,9 +159,9 @@ async fn index(
     Path(token): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
     let game = lookup(&state, &token).await?;
-    if game.engine != "siglus" {
+    if game.engine != "siglus" && game.engine != "bgi" {
         return Err(ApiError::not_found(
-            "game index is only available for Siglus shares",
+            "game index is only available for Siglus and BGI shares",
         ));
     }
     let entries = crate::modules::luneri::entries::archive_index(&state, &game.file).await?;
@@ -279,6 +279,16 @@ pub(crate) async fn static_response(
             | "siglus/pkg/game_launcher_bg.wasm"
             | "siglus/pkg/SOURCE_REVISION"
             | "siglus/pkg/SHA256SUMS"
+            | "bgi/index.html"
+            | "bgi/player.js"
+            | "bgi/worker.js"
+            | "bgi/style.css"
+            | "bgi/audio-worklet.js"
+            | "bgi/pkg/ethornell_web.js"
+            | "bgi/pkg/ethornell_web_bg.wasm"
+            | "bgi/pkg/SOURCE_REVISION"
+            | "bgi/pkg/SHA256SUMS"
+            | "bgi/ENGINE-LICENSE.txt"
     ) {
         return Err(ApiError::not_found("player asset not found"));
     }
@@ -1245,6 +1255,9 @@ mod tests {
             "/galgame/siglus/renderer.js",
             "/galgame/siglus/resource-worker.js",
             "/galgame/siglus/CPAL-LICENSE.txt",
+            "/galgame/bgi/player.js",
+            "/galgame/bgi/worker.js",
+            "/galgame/bgi/pkg/ethornell_web_bg.wasm",
             "/galgame/upscale/presentation.js",
             "/galgame/upscale/presentation.css",
             "/galgame/upscale/sr.js",

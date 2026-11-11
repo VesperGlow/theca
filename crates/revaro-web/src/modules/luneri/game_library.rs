@@ -406,7 +406,7 @@ fn GameEditor(
             match result {
                 Ok(info) => {
                     if info.entries.is_empty() {
-                        error.set("未找到可用入口。Kirikiri2 需要 .xp3，Siglus 需要根目录的 Scene.pck 或 Scene.chs。".to_owned());
+                        error.set("未找到可用入口。Kirikiri2 需要 .xp3，Siglus 需要根目录的 Scene.pck 或 Scene.chs，BGI 需要 system.arc。".to_owned());
                     }
                     let changed = source_id.get_untracked() != selected;
                     if changed {

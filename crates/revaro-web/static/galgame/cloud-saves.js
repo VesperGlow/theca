@@ -12,7 +12,7 @@
     const generationKey = space => `revaro-save-generation:${space}`;
     const resetKey = space => `revaro-save-reset:${space}`;
     const protectedPath = path => /(^|\/)(key\.toml|globalpreference\.xml)$/i.test(String(path));
-    const databases = space => [`krkr2-space-${space}`, `${space}-v2-original`, `${space}-v2-chinese`];
+    const databases = space => [`krkr2-space-${space}`, `${space}-v2-original`, `${space}-v2-chinese`, `bgi-space-${space}`];
     const locked = (gameId, action) => global.navigator?.locks
         ? navigator.locks.request(`revaro-saves:${gameId}`, action) : action();
 

@@ -786,4 +786,73 @@ mod tests {
             json(request(&s, "GET", &format!("/p/{short_id}/index"), None, true, None).await).await;
         assert_eq!(index["entries"][1]["path"], "data.xp3");
     }
+
+    #[tokio::test]
+    async fn bgi_game_catalog_and_launch() {
+        let s = setup().await;
+        s.db.call(move |c| {
+            c.execute(
+                "INSERT INTO files(id,parent_id,name,kind,status,created_at,updated_at) VALUES('bgi-dir',?1,'BGI game','directory','ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                [revaro_core::ids::ROOT_ID],
+            )?;
+            c.execute(
+                "INSERT INTO files(id,parent_id,name,kind,object_key,size,mime_type,status,created_at,updated_at) VALUES('bgi-sys','bgi-dir','system.arc','file','bgi-sys-data',10,'application/octet-stream','ready','2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        s.store.put("bgi-sys-data", b"0123456789").await.unwrap();
+
+        let source = json(
+            request(
+                &s,
+                "GET",
+                "/api/library/games/source/bgi-dir",
+                None,
+                true,
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(source["entries"], serde_json::json!(["system.arc"]));
+
+        let bgi_input = serde_json::json!({
+            "file_id": "bgi-dir",
+            "name": "Sunflower",
+            "engine": "bgi",
+            "entry": "system.arc"
+        });
+        let game = json(
+            request(
+                &s,
+                "POST",
+                "/api/library/games",
+                Some(bgi_input),
+                true,
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(game["engine"], "bgi");
+        assert_eq!(game["entry"], "system.arc");
+        let short_id = game["short_id"].as_str().unwrap();
+        let manifest = json(
+            request(
+                &s,
+                "GET",
+                &format!("/p/{short_id}/manifest"),
+                None,
+                true,
+                None,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(manifest["engine"], "bgi");
+        assert_eq!(manifest["entry"], "system.arc");
+    }
 }

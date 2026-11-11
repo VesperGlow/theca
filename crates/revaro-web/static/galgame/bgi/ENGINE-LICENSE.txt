@@ -1,0 +1,5 @@
+ethornell-rs (Ethornell / Buriko General Interpreter visual novel engine reimplementation)
+Source repository: https://github.com/xmoezzz/ethornell-rs
+Commit: 3ee43dab43854e2f9c614dd1d26213e17911d877
+Author: xmoezzz and contributors (CrySirror project)
+All rights belong to their respective authors.

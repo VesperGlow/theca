@@ -161,7 +161,7 @@ pub fn ShareDialog(
                         </ActionMenu>
                     </div>
                     <Show when=move || !entries_busy.get() && entries_loaded.get() && entries.get().is_empty() && entries_error.get().is_empty()>
-                        <p class="form-error">"ZIP 中没有找到可识别的 Kirikiri2 或 SiglusEngine 游戏资源。"</p>
+                        <p class="form-error">"ZIP 中没有找到可识别的游戏资源（Kirikiri2、SiglusEngine 或 BGI）。"</p>
                     </Show>
                     <Show when=move || !entries_error.get().is_empty()>
                         <p class="form-error">{move || entries_error.get()} <button type="button" on:click=move |_| load_entries.run(())>"重新读取"</button></p>

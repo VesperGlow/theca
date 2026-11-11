@@ -187,6 +187,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "027_game_runtime.sql",
         sql: include_str!("../migrations/027_game_runtime.sql"),
     },
+    Migration {
+        version: 28,
+        name: "028_bgi_engine.sql",
+        sql: include_str!("../migrations/028_bgi_engine.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.

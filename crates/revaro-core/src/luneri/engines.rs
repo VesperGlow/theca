@@ -28,7 +28,16 @@ pub const SIGLUS: Engine = Engine {
     key_config: true,
 };
 
-pub const ENGINES: &[Engine] = &[KIRIKIRI, SIGLUS];
+pub const BGI: Engine = Engine {
+    id: "bgi",
+    label: "Ethornell (BGI)",
+    player: "bgi/index.html",
+    entries: &["system.arc", "sysprg.arc"],
+    extension: None,
+    key_config: false,
+};
+
+pub const ENGINES: &[Engine] = &[KIRIKIRI, SIGLUS, BGI];
 
 pub fn find(id: &str) -> Option<&'static Engine> {
     ENGINES.iter().find(|engine| engine.id == id)
@@ -61,8 +70,18 @@ mod tests {
     fn adapters_accept_only_safe_supported_entries() {
         assert!(find("kirikiri2").unwrap().accepts("日本語/data.XP3"));
         assert!(find("siglus").unwrap().accepts("Scene.chs"));
+        assert!(find("bgi").unwrap().accepts("system.arc"));
+        assert!(find("bgi").unwrap().accepts("sysprg.arc"));
         for path in ["../Scene.pck", "sub/Scene.pck", "C:\\Scene.pck", "data.xp3"] {
             assert!(!find("siglus").unwrap().accepts(path));
+        }
+        for path in [
+            "../system.arc",
+            "sub/system.arc",
+            "system.arc.bak",
+            "data01.arc",
+        ] {
+            assert!(!find("bgi").unwrap().accepts(path));
         }
         assert!(find("unsupported").is_none());
     }
