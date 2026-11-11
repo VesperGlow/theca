@@ -86,7 +86,7 @@ def promote(db_path, root, game_id, apply=False):
             if key not in registered:
                 raise ValueError("Unregistered runtime object")
             path = object_path(root, key)
-            if path.stat().st_size > 512 << 20:
+            if path.stat().st_size > 4 << 30:
                 raise ValueError("Runtime object exceeds memory limit")
             data = path.read_bytes()
             if sha(data) != digest:

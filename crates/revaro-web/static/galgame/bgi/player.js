@@ -252,7 +252,11 @@ function inputPrompt(id, request) {
     }
 
     const manifestRes = await fetch(`${gameBase}/manifest`, { cache: "no-store" });
-    if (!manifestRes.ok) throw new Error(`游戏配置加载失败 (${manifestRes.status})`);
+    if (!manifestRes.ok) {
+      let detail;
+      try { detail = (await manifestRes.json()).error?.message; } catch (_) {}
+      throw new Error(detail ? `游戏配置加载失败: ${detail} (${manifestRes.status})` : `游戏配置加载失败 (${manifestRes.status})`);
+    }
     const meta = await manifestRes.json();
     console.log("[bgi player] manifest loaded:", meta.name);
 
@@ -262,7 +266,11 @@ function inputPrompt(id, request) {
     if (!entries) {
       console.log("[bgi player] fetching index...");
       const indexRes = await fetch(`${gameBase}/index`, { cache: "no-store" });
-      if (!indexRes.ok) throw new Error(`游戏索引加载失败 (${indexRes.status})`);
+      if (!indexRes.ok) {
+        let detail;
+        try { detail = (await indexRes.json()).error?.message; } catch (_) {}
+        throw new Error(detail ? `游戏索引加载失败: ${detail} (${indexRes.status})` : `游戏索引加载失败 (${indexRes.status})`);
+      }
       const indexMeta = await indexRes.json();
       entries = indexMeta.entries;
       meta.entries = entries;

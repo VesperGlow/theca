@@ -65,7 +65,7 @@ impl<R: std::io::Seek> std::io::Seek for Cancellable<R> {
 const FORMAT: u32 = 1;
 const SMALL: usize = 64 << 10;
 const BLOCK: usize = 1 << 20;
-const MAX_RESOURCE: usize = 512 << 20;
+const MAX_RESOURCE: usize = 4 << 30;
 const MAX_TOTAL: u64 = 64 << 30;
 const ROOT: &str = "galgame-runtime-v1";
 pub(crate) const SOURCE_MIME: &str = "application/vnd.revaro.game+json";

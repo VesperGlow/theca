@@ -107,7 +107,7 @@ async fn manifest(
     });
     if super::runtime::is_source(&game.file) {
         let source = super::runtime::read_source(&state, &game.file).await?;
-        if source.engine != game.engine || game.engine != "kirikiri2" {
+        if source.engine != game.engine || !matches!(game.engine.as_str(), "kirikiri2" | "bgi") {
             return Err(ApiError::bad_request("游戏分享与运行资源引擎不匹配"));
         }
         if let Some(space) = source.legacy_save_space {
@@ -131,7 +131,9 @@ async fn share_runtime_object(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let game = lookup(&s, &token).await?;
-    if !super::runtime::is_source(&game.file) || game.engine != "kirikiri2" {
+    if !super::runtime::is_source(&game.file)
+        || !matches!(game.engine.as_str(), "kirikiri2" | "bgi")
+    {
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
     let source = super::runtime::read_source(&s, &game.file).await?;
@@ -139,11 +141,12 @@ async fn share_runtime_object(
         return Err(ApiError::not_found("游戏运行资源不存在"));
     }
     let file_id = game.file.id.clone();
+    let engine = game.engine.clone();
     let id =
         s.db.call_api(move |c| {
             c.query_row(
-                "SELECT id FROM games WHERE file_id=?1 AND engine='kirikiri2'",
-                [file_id],
+                "SELECT id FROM games WHERE file_id=?1 AND engine=?2",
+                rusqlite::params![file_id, engine],
                 |r| r.get::<_, String>(0),
             )
             .optional()
@@ -724,6 +727,81 @@ mod tests {
                 .status(),
             StatusCode::NOT_FOUND
         );
+    }
+
+    #[tokio::test]
+    async fn promoted_bgi_share_serves_manifest_and_runtime_object() {
+        let state = setup().await;
+        let bytes = b"bgi-system-data";
+        let object = revaro_core::keys::sha256_hex(bytes);
+        let key = format!(
+            "galgame-runtime-v1/{}/{}",
+            revaro_core::keys::sha256_hex(b"bgi-game"),
+            object
+        );
+        state.store.put(&key, bytes).await.unwrap();
+        let source = serde_json::json!({
+            "format": 1,
+            "engine": "bgi",
+            "source_version": "bgi-old",
+            "version": "v1",
+            "legacy_save_space": "revaro-bgi-legacy",
+            "resources": [
+                {
+                    "path": "system.arc",
+                    "size": bytes.len(),
+                    "sha256": object,
+                    "crc": crc32fast::hash(bytes),
+                    "object": object,
+                    "offset": 0,
+                    "total": bytes.len()
+                }
+            ]
+        })
+        .to_string();
+        let hash = revaro_core::keys::sha256_hex(source.as_bytes());
+        state
+            .store
+            .put("bgi-manifest", source.as_bytes())
+            .await
+            .unwrap();
+
+        let input = serde_json::json!({
+            "share_type": "galgame",
+            "engine": "bgi",
+            "entry": "system.arc",
+            "custom_slug": "bgi-share"
+        });
+        let response = request(
+            &state,
+            "POST",
+            "/api/files/game1/share",
+            Some(input),
+            Some("revaro_session=game-test-session"),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        state.db.call(move |c| {
+            c.execute("INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) VALUES('bgi-game','game1','Himawari','bgi','system.arc','now','bgiShort')", [])?;
+            c.execute("INSERT INTO game_runtimes(game_id,status,updated_at) VALUES('bgi-game','ready','now')", [])?;
+            c.execute("INSERT INTO game_runtime_objects(game_id,object_key) VALUES('bgi-game',?1)", [key])?;
+            c.execute("UPDATE files SET object_key='bgi-manifest',mime_type=?1,content_hash=?2,size=?3 WHERE id='game1'", rusqlite::params![super::super::runtime::SOURCE_MIME, hash, source.len() as i64])?;
+            Ok(())
+        }).await.unwrap();
+
+        let meta =
+            json(request(&state, "GET", "/g/bgi-share/manifest", None, None, None).await).await;
+        assert_eq!(meta["engine"], "bgi");
+        assert_eq!(meta["save_space"], "revaro-bgi-legacy");
+        assert_eq!(meta["directory"], true);
+        assert_eq!(meta["entries"][0]["path"], "system.arc");
+
+        let url = meta["entries"][0]["url"].as_str().unwrap();
+        let resp = request(&state, "GET", url, None, None, Some("bytes=0-3")).await;
+        assert_eq!(resp.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(resp.into_body().collect().await.unwrap().to_bytes(), "bgi-");
     }
 
     #[tokio::test]

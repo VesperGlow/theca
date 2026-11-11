@@ -295,7 +295,7 @@ async fn save(
         tx.commit().map_err(db)?;
         Ok(Json(result))
     }).await?;
-    if matches!(result.0.engine.as_str(), "siglus" | "kirikiri2")
+    if matches!(result.0.engine.as_str(), "siglus" | "kirikiri2" | "bgi")
         && super::runtime::manifest(&s, &id, &file)
             .await
             .unwrap_or(None)
@@ -854,5 +854,66 @@ mod tests {
         .await;
         assert_eq!(manifest["engine"], "bgi");
         assert_eq!(manifest["entry"], "system.arc");
+    }
+
+    #[tokio::test]
+    async fn bgi_game_with_large_runtime_resource_manifest() {
+        let s = setup().await;
+        let large_size: u64 = 1_617_020_594; // ~1.54 GB like data02920.arc
+        let rvgame = serde_json::json!({
+            "format": 1,
+            "engine": "bgi",
+            "source_version": "source-v1",
+            "version": "v1",
+            "resources": [
+                {
+                    "path": "system.arc",
+                    "size": 3280,
+                    "sha256": "3415e661c8adab716bf0def48a117ae7ccef07b60debee3df67e947493c08880",
+                    "crc": 4293477557u64,
+                    "object": "738e481f8ad7606752b188bba5eb325ba2eaa81363a720fd080406369d63acef",
+                    "offset": 0,
+                    "total": 3280
+                },
+                {
+                    "path": "data02920.arc",
+                    "size": large_size,
+                    "sha256": "93f364671546ac0820cb1359947d95fbe2591a2869438d4fa4613aeebedec662",
+                    "crc": 104035957,
+                    "object": "93f364671546ac0820cb1359947d95fbe2591a2869438d4fa4613aeebedec662",
+                    "offset": 0,
+                    "total": large_size
+                }
+            ],
+            "legacy_save_space": "revaro-space"
+        });
+        let bytes = serde_json::to_vec(&rvgame).unwrap();
+        let hash = revaro_core::keys::sha256_hex(&bytes);
+        s.store.put("bgi-rvgame-data", &bytes).await.unwrap();
+
+        s.db.call({
+            let hash = hash.clone();
+            let size = bytes.len() as i64;
+            move |c| {
+                c.execute(
+                    "INSERT INTO files(id,parent_id,name,kind,object_key,size,mime_type,status,content_hash,created_at,updated_at) VALUES('bgi-file',?1,'himanatu.rvgame','file','bgi-rvgame-data',?2,'application/vnd.revaro.game+json','ready',?3,'2026-01-01T00:00:00Z','2026-01-01T00:00:00Z')",
+                    rusqlite::params![revaro_core::ids::ROOT_ID, size, hash],
+                )?;
+                c.execute(
+                    "INSERT INTO games(id,file_id,name,engine,entry,updated_at,short_id) VALUES('bgi-g','bgi-file','Sunflower','bgi','system.arc','2026-01-01T00:00:00Z','bgiShort1')",
+                    [],
+                )?;
+                Ok(())
+            }
+        })
+        .await
+        .unwrap();
+
+        let resp = request(&s, "GET", "/p/bgiShort1/manifest", None, true, None).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let manifest = json(resp).await;
+        assert_eq!(manifest["engine"], "bgi");
+        assert_eq!(manifest["runtime_only"], true);
+        assert_eq!(manifest["entries"].as_array().unwrap().len(), 2);
     }
 }
