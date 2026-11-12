@@ -87,16 +87,17 @@ async fn list(
     .await
     .map(Json)
 }
-pub(crate) async fn lookup(s: &AppState, id: String) -> Result<(Game, File), ApiError> {
+pub(crate) async fn lookup(s: &AppState, id: &str) -> Result<(Game, File), ApiError> {
     lookup_by(s, id, false).await
 }
-pub(crate) async fn lookup_short(s: &AppState, id: String) -> Result<(Game, File), ApiError> {
-    if !crate::modules::luneri::ids::valid_short_id(&id) {
+pub(crate) async fn lookup_short(s: &AppState, id: &str) -> Result<(Game, File), ApiError> {
+    if !crate::modules::luneri::ids::valid_short_id(id) {
         return Err(ApiError::not_found("游戏不存在"));
     }
     lookup_by(s, id, true).await
 }
-async fn lookup_by(s: &AppState, id: String, short: bool) -> Result<(Game, File), ApiError> {
+async fn lookup_by(s: &AppState, id: &str, short: bool) -> Result<(Game, File), ApiError> {
+    let id = id.to_owned();
     s.db.call_api(move |c| {
         let column = if short { "short_id" } else { "id" };
         let game = c
@@ -115,8 +116,9 @@ async fn lookup_by(s: &AppState, id: String, short: bool) -> Result<(Game, File)
 }
 pub(crate) async fn directory_files(
     s: &AppState,
-    id: String,
+    id: &str,
 ) -> Result<Vec<(String, File)>, ApiError> {
+    let id = id.to_owned();
     s.db.call_api(move |c| {
         let mut files=Vec::new();
         let mut pending=vec![(id,String::new(),0)];
@@ -155,7 +157,7 @@ async fn source(s: &Arc<AppState>, id: String) -> Result<(File, Vec<String>), Ap
             .map(|r| r.path)
             .collect()
     } else if f.kind == FileKind::Directory {
-        directory_files(s, f.id.clone())
+        directory_files(s, &f.id)
             .await?
             .into_iter()
             .map(|(p, _)| p)
@@ -358,7 +360,7 @@ async fn resource(
     Path((id, file_id)): Path<(String, String)>,
     headers: http::HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (_, root) = lookup(&s, id).await?;
+    let (_, root) = lookup(&s, &id).await?;
     if root.kind != FileKind::Directory {
         return Err(ApiError::not_found("游戏资源不存在"));
     }
@@ -396,7 +398,7 @@ fn cover_rank(path: &str) -> Option<(usize, usize, String)> {
 }
 async fn auto_cover(s: &Arc<AppState>, file: &File) -> Result<Option<Vec<u8>>, ApiError> {
     let data = if file.kind == FileKind::Directory {
-        let mut files = directory_files(s, file.id.clone()).await?;
+        let mut files = directory_files(s, &file.id).await?;
         files.retain(|(p, f)| cover_rank(p).is_some() && f.size <= 8 << 20);
         files.sort_by_key(|(p, _)| cover_rank(p));
         if let Some((_, f)) = files.first() {

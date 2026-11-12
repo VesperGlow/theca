@@ -27,7 +27,7 @@ use crate::{
 };
 
 #[derive(Serialize, Deserialize)]
-struct ListeningSession {
+struct LocalMusicSession {
     collection: Option<(String, String)>,
     tracks: Vec<String>,
     track: String,
@@ -191,7 +191,7 @@ impl MusicController {
                     ProgressDestination::Keepalive,
                 );
             }
-            let session = ListeningSession {
+            let session = LocalMusicSession {
                 collection: self.collection.get_untracked(),
                 tracks: self
                     .queue
@@ -817,7 +817,7 @@ pub fn PersistentMusicPlayer(controller: MusicController) -> impl IntoView {
                             .or_else(|| {
                                 browser::local_storage_get(&controller.session_key.get_value())
                                     .and_then(|raw| {
-                                        serde_json::from_str::<ListeningSession>(&raw).ok()
+                                        serde_json::from_str::<LocalMusicSession>(&raw).ok()
                                     })
                                     .map(|saved| ListeningQueue {
                                         collection: saved.collection,

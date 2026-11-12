@@ -76,64 +76,38 @@ pub(crate) fn is_source(file: &File) -> bool {
 
 pub(crate) fn is_boot_asset(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
-    if lower == "gameexe.dat"
-        || lower == "gameexe.chs"
-        || lower == "scene.pck"
-        || lower == "scene.chs"
-        || lower == "system.arc"
-        || lower == "sysprg.arc"
-        || lower.ends_with(".xp3")
-        || lower.ends_with("._bp")
-        || lower.ends_with(".hvl")
-        || lower.ends_with(".pak")
-    {
-        return true;
-    }
-    if lower.ends_with(".ini")
-        || lower.ends_with(".cfg")
-        || lower.ends_with(".dbs")
-        || lower.ends_with(".tcr")
-        || lower.ends_with(".cgm")
-        || lower.ends_with(".def")
-        || lower.ends_with(".tbl")
-        || lower.ends_with(".json")
-    {
-        return true;
-    }
-    if lower.ends_with(".ttf")
-        || lower.ends_with(".otf")
-        || lower.ends_with(".fon")
-        || lower.ends_with(".woff")
-        || lower.ends_with(".woff2")
-        || lower.contains("/font")
+    const EXACT: &[&str] = &[
+        "gameexe.dat",
+        "gameexe.chs",
+        "scene.pck",
+        "scene.chs",
+        "system.arc",
+        "sysprg.arc",
+    ];
+    const EXTENSIONS: &[&str] = &[
+        ".xp3", "._bp", ".hvl", ".pak", ".ini", ".cfg", ".dbs", ".tcr", ".cgm", ".def", ".tbl",
+        ".json", ".ttf", ".otf", ".fon", ".woff", ".woff2",
+    ];
+    const SCRIPTS: &[&str] = &[
+        "system.tjs",
+        "initialize.tjs",
+        "startup.tjs",
+        "first.ks",
+        "title.ks",
+        "config.tjs",
+        "init.ks",
+    ];
+    const KEYWORDS: &[&str] = &[
+        "_sys_", "__sys_", "_mw", "_mm", "system", "menu", "logo", "title", "button", "btn",
+        "window", "cursor", "dialog", "caution",
+    ];
+
+    EXACT.contains(&lower.as_str())
+        || EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+        || SCRIPTS.iter().any(|s| lower.ends_with(s))
         || lower.starts_with("font")
-    {
-        return true;
-    }
-    if lower.ends_with("system.tjs")
-        || lower.ends_with("initialize.tjs")
-        || lower.ends_with("startup.tjs")
-        || lower.ends_with("first.ks")
-        || lower.ends_with("title.ks")
-        || lower.ends_with("config.tjs")
-        || lower.ends_with("init.ks")
-    {
-        return true;
-    }
-    lower.contains("_sys_")
-        || lower.contains("__sys_")
-        || lower.contains("_mw")
-        || lower.contains("_mm")
-        || lower.contains("system")
-        || lower.contains("menu")
-        || lower.contains("logo")
-        || lower.contains("title")
-        || lower.contains("button")
-        || lower.contains("btn")
-        || lower.contains("window")
-        || lower.contains("cursor")
-        || lower.contains("dialog")
-        || lower.contains("caution")
+        || lower.contains("/font")
+        || KEYWORDS.iter().any(|kw| lower.contains(kw))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -297,7 +271,7 @@ async fn status(
     _u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Status>, ApiError> {
-    super::catalog::lookup(&s, id.clone()).await?;
+    super::catalog::lookup(&s, &id).await?;
     s.db.call_api(move |c| {
         Ok(Json(
             c.query_row(
@@ -329,7 +303,7 @@ async fn requeue(
     _u: AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<Status>, ApiError> {
-    let (game, file) = super::catalog::lookup(&s, id.clone()).await?;
+    let (game, file) = super::catalog::lookup(&s, &id).await?;
     if is_source(&file) {
         return Err(ApiError::conflict("游戏已使用独立运行资源，无需重新解压"));
     }
@@ -363,7 +337,7 @@ async fn source_version(s: &AppState, file: &File) -> Result<String, ApiError> {
     if file.kind != FileKind::Directory {
         return Ok(file_version(file));
     }
-    let mut entries = super::catalog::directory_files(s, file.id.clone()).await?;
+    let mut entries = super::catalog::directory_files(s, &file.id).await?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(revaro_core::keys::sha256_hex(
         serde_json::to_vec(
@@ -527,7 +501,7 @@ pub(crate) async fn process_next(s: &Arc<AppState>) -> Result<(), String> {
     Ok(())
 }
 async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
-    let (game, file) = super::catalog::lookup(s, id.to_owned())
+    let (game, file) = super::catalog::lookup(s, id)
         .await
         .map_err(|e| e.to_string())?;
     if !matches!(game.engine.as_str(), "siglus" | "kirikiri2" | "bgi") {
@@ -551,7 +525,7 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
     }).await.map_err(|e|e.to_string())?;
     let directory = if file.kind == FileKind::Directory {
         Some(
-            super::catalog::directory_files(s, file.id.clone())
+            super::catalog::directory_files(s, &file.id)
                 .await
                 .map_err(|e| e.to_string())?,
         )
@@ -690,7 +664,7 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
     .await
     .map_err(|e| e.to_string())??;
     // Re-read source identity immediately before atomic publication.
-    let (_, live) = super::catalog::lookup(s, game.id.clone())
+    let (_, live) = super::catalog::lookup(s, &game.id)
         .await
         .map_err(|e| e.to_string())?;
     if source_version(s, &live).await.map_err(|e| e.to_string())? != version {

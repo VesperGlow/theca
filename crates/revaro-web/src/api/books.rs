@@ -16,10 +16,7 @@ pub async fn save_book_progress(
     id: &str,
     progress: &SaveProgressRequest,
 ) -> Result<(), RequestError> {
-    let request = api_request(Request::put(&format!("/api/files/{id}/book/progress")))
-        .json(progress)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    put_empty(&format!("/api/files/{id}/book/progress"), progress).await
 }
 
 /// Fetch the no-cache flow manifest used to lay out the book.
@@ -77,48 +74,44 @@ pub async fn create_stack(
     name: &str,
     file_ids: Vec<String>,
 ) -> Result<revaro_core::stacks::Stack, RequestError> {
-    let request = api_request(Request::post("/api/library/stacks"))
-        .json(&revaro_core::stacks::CreateStack {
+    post_json(
+        "/api/library/stacks",
+        &revaro_core::stacks::CreateStack {
             name: name.to_owned(),
             file_ids,
-        })
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_json(request).await
+        },
+    )
+    .await
 }
 
 pub async fn rename_stack(id: &str, name: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::patch(&format!("/api/library/stacks/{id}")))
-        .json(&revaro_core::stacks::RenameStack {
+    patch_empty(
+        &format!("/api/library/stacks/{id}"),
+        &revaro_core::stacks::RenameStack {
             name: name.to_owned(),
-        })
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_empty(request).await
+        },
+    )
+    .await
 }
 
 pub async fn stack_members(id: &str, file_ids: Vec<String>, add: bool) -> Result<(), RequestError> {
     let path = format!("/api/library/stacks/{id}/items");
-    let request = api_request(if add {
-        Request::post(&path)
+    let members = &revaro_core::stacks::StackMembers { file_ids };
+    if add {
+        post_empty(&path, members).await
     } else {
-        Request::delete(&path)
-    })
-    .json(&revaro_core::stacks::StackMembers { file_ids })
-    .map_err(|e| request_transport(e.to_string()))?;
-    send_empty(request).await
+        delete_json_empty(&path, members).await
+    }
 }
 
 pub async fn reorder_stack(id: &str, file_ids: Vec<String>) -> Result<(), RequestError> {
-    let request = api_request(Request::put(&format!("/api/library/stacks/{id}/order")))
-        .json(&revaro_core::stacks::StackMembers { file_ids })
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_empty(request).await
+    put_empty(
+        &format!("/api/library/stacks/{id}/order"),
+        &revaro_core::stacks::StackMembers { file_ids },
+    )
+    .await
 }
 
 pub async fn dissolve_stack(id: &str) -> Result<(), RequestError> {
-    send_empty(
-        api_request(Request::delete(&format!("/api/library/stacks/{id}")))
-            .build()
-            .map_err(|e| request_transport(e.to_string()))?,
-    )
-    .await
+    delete_empty(&format!("/api/library/stacks/{id}")).await
 }

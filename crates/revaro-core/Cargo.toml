@@ -21,6 +21,3 @@ axum = { workspace = true, optional = true }
 default = []
 # Implement the HTTP transport traits for the shared error model.
 axum = ["dep:axum"]
-
-[dev-dependencies]
-serde_json.workspace = true

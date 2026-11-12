@@ -321,6 +321,28 @@ fn opf_path_from_container(xml: &str) -> Result<String, ReaderError> {
     Err(ReaderError::MissingRootfile)
 }
 
+fn handle_common_tags(
+    local: &str,
+    event: &BytesStart<'_>,
+    stack: &[String],
+    package: &mut OpfPackage,
+) {
+    match local {
+        "item" if in_section(stack, "manifest") => {
+            package.items.push(raw_manifest_item(event));
+        }
+        "spine" => {
+            package.spine_toc = attribute(event, "toc").unwrap_or_default();
+        }
+        "itemref" if in_section(stack, "spine") => {
+            package
+                .spine
+                .push(attribute(event, "idref").unwrap_or_default());
+        }
+        _ => {}
+    }
+}
+
 /// Parse the OPF package document.
 ///
 /// Only the fields the reader uses are extracted; unknown elements and
@@ -345,18 +367,7 @@ fn parse_opf(xml: &str) -> Result<OpfPackage, ReaderError> {
                     "meta" if in_section(&stack, "metadata") => {
                         open_meta = Some(opf_meta(&event));
                     }
-                    "item" if in_section(&stack, "manifest") => {
-                        package.items.push(raw_manifest_item(&event));
-                    }
-                    "spine" => {
-                        package.spine_toc = attribute(&event, "toc").unwrap_or_default();
-                    }
-                    "itemref" if in_section(&stack, "spine") => {
-                        package
-                            .spine
-                            .push(attribute(&event, "idref").unwrap_or_default());
-                    }
-                    _ => {}
+                    other => handle_common_tags(other, &event, &stack, &mut package),
                 }
                 stack.push(local);
             }
@@ -367,38 +378,27 @@ fn parse_opf(xml: &str) -> Result<OpfPackage, ReaderError> {
                     "meta" if in_section(&stack, "metadata") => {
                         package.metas.push(opf_meta(&event));
                     }
-                    "item" if in_section(&stack, "manifest") => {
-                        package.items.push(raw_manifest_item(&event));
-                    }
-                    "spine" => {
-                        package.spine_toc = attribute(&event, "toc").unwrap_or_default();
-                    }
-                    "itemref" if in_section(&stack, "spine") => {
-                        package
-                            .spine
-                            .push(attribute(&event, "idref").unwrap_or_default());
-                    }
-                    _ => {}
+                    other => handle_common_tags(other, &event, &stack, &mut package),
                 }
             }
             Ok(Event::Text(text)) => {
-                if capturing_title && let Some(decoded) = decode_text(&text) {
-                    package.title.push_str(&decoded);
-                }
-                if let Some(meta) = open_meta.as_mut()
-                    && let Some(decoded) = decode_text(&text)
-                {
-                    meta.content.push_str(&decoded);
+                if let Some(decoded) = decode_text(&text) {
+                    if capturing_title {
+                        package.title.push_str(&decoded);
+                    }
+                    if let Some(meta) = open_meta.as_mut() {
+                        meta.content.push_str(&decoded);
+                    }
                 }
             }
             Ok(Event::CData(cdata)) => {
-                if capturing_title && let Some(decoded) = decode_cdata(&cdata) {
-                    package.title.push_str(&decoded);
-                }
-                if let Some(meta) = open_meta.as_mut()
-                    && let Some(decoded) = decode_cdata(&cdata)
-                {
-                    meta.content.push_str(&decoded);
+                if let Some(decoded) = decode_cdata(&cdata) {
+                    if capturing_title {
+                        package.title.push_str(&decoded);
+                    }
+                    if let Some(meta) = open_meta.as_mut() {
+                        meta.content.push_str(&decoded);
+                    }
                 }
             }
             Ok(Event::GeneralRef(reference)) => {

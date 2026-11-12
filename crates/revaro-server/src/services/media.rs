@@ -162,11 +162,10 @@ pub(crate) async fn ensure_media_metadata(
         })
         .await?;
     if let Some(metadata) = stored
-        .as_ref()
-        .filter(|metadata| metadata_is_fresh(metadata, &file))
+        && metadata_is_fresh(&metadata, &file)
     {
         cache_media_metadata(&state, &cache_key, &metadata.probe);
-        return Ok(metadata.probe.clone());
+        return Ok(metadata.probe);
     }
 
     let probe = probe_file(&state, &file).await?;

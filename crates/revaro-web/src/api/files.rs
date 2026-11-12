@@ -23,10 +23,7 @@ pub async fn fetch_document(id: &str) -> Result<DocumentContent, RequestError> {
 pub async fn create_document(
     request: &CreateDocumentRequest,
 ) -> Result<revaro_core::model::File, RequestError> {
-    let request = api_request(Request::post("/api/documents"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/documents", request).await
 }
 
 /// Save an editable document with its last observed ETag.
@@ -34,10 +31,7 @@ pub async fn update_document(
     id: &str,
     request: &UpdateDocumentRequest,
 ) -> Result<revaro_core::model::File, RequestError> {
-    let request = api_request(Request::put(&format!("/api/files/{id}/content")))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    put_json(&format!("/api/files/{id}/content"), request).await
 }
 
 /// Fetch the top-level entries in the trash.
@@ -47,10 +41,7 @@ pub async fn fetch_trash() -> Result<Trash, RequestError> {
 
 /// Start or resume a browser upload session.
 pub async fn create_upload(request: &CreateUploadRequest) -> Result<CreateUpload, RequestError> {
-    let request = api_request(Request::post("/api/uploads"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/uploads", request).await
 }
 
 /// Read the server-side state of an upload session for local resume.
@@ -80,20 +71,14 @@ pub async fn complete_upload(
 
 /// Abandon a session and remove its pending file row and staging bytes.
 pub async fn abort_upload(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/uploads/{id}")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/uploads/{id}")).await
 }
 
 /// Create a directory below a live directory.
 pub async fn create_directory(
     request: &CreateDirectoryRequest,
 ) -> Result<revaro_core::model::File, RequestError> {
-    let request = api_request(Request::post("/api/directories"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/directories", request).await
 }
 
 /// Create a directory from the foreground file-browser action.
@@ -102,10 +87,7 @@ pub async fn create_directory(
 /// directory creation still uses [`create_directory`] because it needs the
 /// returned folder record to build its local path tree.
 pub async fn create_directory_action(request: &CreateDirectoryRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::post("/api/directories"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    post_empty("/api/directories", request).await
 }
 
 /// Apply a file-browser rename or move.
@@ -113,50 +95,32 @@ pub async fn create_directory_action(request: &CreateDirectoryRequest) -> Result
 /// The historical foreground action only consumed the success status, so the
 /// response body is intentionally ignored here.
 pub async fn patch_file(id: &str, request: &PatchFileRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::patch(&format!("/api/files/{id}")))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    patch_empty(&format!("/api/files/{id}"), request).await
 }
 
 /// Copy a file-browser item while consuming only the success status.
 pub async fn copy_file(id: &str, request: &CopyFileRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::post(&format!("/api/files/{id}/copy")))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    post_empty(&format!("/api/files/{id}/copy"), request).await
 }
 
 /// Move a live item into the trash.
 pub async fn delete_file(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/files/{id}")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/files/{id}")).await
 }
 
 /// Restore one root item from the trash.
 pub async fn restore_trash(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::post(&format!("/api/trash/{id}/restore")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    post_empty(&format!("/api/trash/{id}/restore"), &()).await
 }
 
 /// Permanently remove one root item from the trash.
 pub async fn purge_trash(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/trash/{id}")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/trash/{id}")).await
 }
 
 /// Permanently remove every item currently in the trash.
 pub async fn empty_trash() -> Result<(), RequestError> {
-    let request = api_request(Request::delete("/api/trash"))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty("/api/trash").await
 }
 
 /// Read the current public-share state of a file.
@@ -170,14 +134,15 @@ pub async fn create_share(
     expiry: Option<i64>,
     custom_slug: String,
 ) -> Result<ShareStatus, RequestError> {
-    let request = api_request(Request::post(&format!("/api/files/{id}/share")))
-        .json(&revaro_core::features::ShareRequest {
+    post_json(
+        &format!("/api/files/{id}/share"),
+        &revaro_core::features::ShareRequest {
             expires_in_seconds: expiry,
             custom_slug: (!custom_slug.is_empty()).then_some(custom_slug),
             ..Default::default()
-        })
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_json(request).await
+        },
+    )
+    .await
 }
 
 /// Read the current temporary direct-download link state.
@@ -190,20 +155,18 @@ pub async fn create_temporary_link(
     id: &str,
     expiry: Option<i64>,
 ) -> Result<TemporaryDownloadLink, RequestError> {
-    let request = api_request(Request::post(&format!("/api/files/{id}/temporary-link")))
-        .json(&TemporaryDownloadLinkRequest {
+    post_json(
+        &format!("/api/files/{id}/temporary-link"),
+        &TemporaryDownloadLinkRequest {
             expires_in_seconds: expiry,
-        })
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+        },
+    )
+    .await
 }
 
 /// Revoke a temporary direct-download link.
 pub async fn revoke_temporary_link(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/files/{id}/temporary-link")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/files/{id}/temporary-link")).await
 }
 
 pub async fn fetch_listing(
@@ -261,22 +224,18 @@ pub async fn restore_version(
     version: &str,
     etag: &str,
 ) -> Result<revaro_core::model::File, RequestError> {
-    let request = api_request(Request::post(&format!(
-        "/api/files/{id}/versions/{version}/restore"
-    )))
-    .json(&revaro_core::features::RestoreVersionRequest {
-        etag: etag.to_owned(),
-    })
-    .map_err(|e| request_transport(e.to_string()))?;
-    send_json(request).await
+    post_json(
+        &format!("/api/files/{id}/versions/{version}/restore"),
+        &revaro_core::features::RestoreVersionRequest {
+            etag: etag.to_owned(),
+        },
+    )
+    .await
 }
 
 /// Revoke a public-share link.
 pub async fn revoke_share(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/files/{id}/share")))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/files/{id}/share")).await
 }
 
 /// Reserve a resumable, user-bound ZIP download ticket for multiple files.

@@ -41,7 +41,6 @@ wasm-bindgen-futures.workspace = true
 # already enable many `web-sys` features; these are the ones this crate names
 # itself, so a dependency bump cannot silently take them away.
 web-sys = { workspace = true, features = [
-    "Headers",
     "AddEventListenerOptions",
     "IntersectionObserver",
     "ResizeObserver",
@@ -50,7 +49,6 @@ web-sys = { workspace = true, features = [
     "Document",
     "DomRect",
     "DomRectList",
-    "CssStyleDeclaration",
     "CustomEvent",
     "CustomEventInit",
     "AbortController",
@@ -60,7 +58,6 @@ web-sys = { workspace = true, features = [
     "CacheStorage",
     "CaretPosition",
     "DataTransfer",
-    "DocumentFragment",
     "DragEvent",
     "Element",
     "Event",
@@ -72,7 +69,6 @@ web-sys = { workspace = true, features = [
     "HtmlAudioElement",
     "HtmlImageElement",
     "HtmlInputElement",
-    "HtmlTextAreaElement",
     "HtmlSelectElement",
     "HtmlMediaElement",
     "HtmlVideoElement",
@@ -80,9 +76,6 @@ web-sys = { workspace = true, features = [
     "KeyboardEvent",
     "Navigator",
     "Clipboard",
-    "Location",
-    "MediaQueryList",
-    "MediaQueryListEvent",
     "Node",
     "NodeList",
     "PointerEvent",
@@ -90,7 +83,6 @@ web-sys = { workspace = true, features = [
     "Touch",
     "TouchEvent",
     "TouchList",
-    "ProgressEvent",
     "Range",
     "Response",
     "Request",
@@ -107,7 +99,4 @@ web-sys = { workspace = true, features = [
     "TimeRanges",
     "File",
     "FileList",
-    "XmlHttpRequest",
-    "XmlHttpRequestEventTarget",
-    "XmlHttpRequestUpload",
 ] }

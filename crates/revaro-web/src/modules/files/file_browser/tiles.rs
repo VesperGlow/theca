@@ -140,25 +140,30 @@ pub(crate) fn format_file_date(value: Timestamp) -> String {
 }
 
 pub(crate) fn preview_title(file: &File, trash_mode: bool) -> String {
-    if trash_mode && file.kind == FileKind::Directory {
-        "恢复后可打开文件夹".to_owned()
-    } else if classify::is_book(file) {
-        "阅读".to_owned()
-    } else if trash_mode && classify::is_editable(file) {
-        "只读查看".to_owned()
+    let title = if classify::is_book(file) {
+        "阅读"
     } else if file.kind == FileKind::Directory {
-        "打开文件夹".to_owned()
+        if trash_mode {
+            "恢复后可打开文件夹"
+        } else {
+            "打开文件夹"
+        }
     } else if classify::is_editable(file) {
-        "编辑文档".to_owned()
+        if trash_mode {
+            "只读查看"
+        } else {
+            "编辑文档"
+        }
     } else if classify::is_image(file) {
-        "预览图片".to_owned()
+        "预览图片"
     } else if classify::is_video(file) {
-        "播放视频".to_owned()
+        "播放视频"
     } else if classify::is_audio(file) {
-        "播放音频".to_owned()
+        "播放音频"
     } else {
-        "文件".to_owned()
-    }
+        "文件"
+    };
+    title.to_owned()
 }
 
 pub(crate) fn non_negative(value: i64) -> u64 {

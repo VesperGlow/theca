@@ -17,20 +17,13 @@ pub async fn save_game(
     id: Option<&str>,
     input: &revaro_core::luneri::SaveGame,
 ) -> Result<revaro_core::luneri::Game, RequestError> {
-    let builder = match id {
-        Some(id) => Request::put(&format!("/api/library/games/{id}")),
-        None => Request::post("/api/library/games"),
-    };
-    let request = api_request(builder)
-        .json(input)
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_json(request).await
+    match id {
+        Some(id) => put_json(&format!("/api/library/games/{id}"), input).await,
+        None => post_json("/api/library/games", input).await,
+    }
 }
 pub async fn remove_game(id: &str) -> Result<(), RequestError> {
-    let request = api_request(Request::delete(&format!("/api/library/games/{id}")))
-        .build()
-        .map_err(|e| request_transport(e.to_string()))?;
-    send_empty(request).await
+    delete_empty(&format!("/api/library/games/{id}")).await
 }
 
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "

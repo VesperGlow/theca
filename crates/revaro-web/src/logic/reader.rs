@@ -287,46 +287,45 @@ pub fn validate_manifest(manifest: &FlowManifest) -> bool {
         return false;
     }
 
-    let mut total_blocks = 0_i64;
-    for spine in &manifest.spines {
-        if spine.block_count < 0 || i64::from(spine.block_start) != total_blocks {
-            return false;
-        }
-        total_blocks = total_blocks.saturating_add(i64::from(spine.block_count));
-    }
+    let Some(total_blocks) = manifest.spines.iter().try_fold(0_i64, |total, spine| {
+        (spine.block_count >= 0 && i64::from(spine.block_start) == total)
+            .then(|| total.saturating_add(i64::from(spine.block_count)))
+    }) else {
+        return false;
+    };
     if total_blocks > i64::from(i32::MAX) {
         return false;
     }
 
-    let mut chunk_blocks = 0_i64;
-    let mut chunk_chars = 0_i64;
-    for (index, chunk) in manifest.chunks.iter().enumerate() {
-        if i32::try_from(index).ok() != Some(chunk.index)
-            || chunk.block_count <= 0
-            || i64::from(chunk.block_start) != chunk_blocks
-            || chunk.chars < 0
-        {
-            return false;
-        }
-        chunk_blocks = chunk_blocks.saturating_add(i64::from(chunk.block_count));
-        chunk_chars = chunk_chars.saturating_add(chunk.chars);
-    }
+    let Some((chunk_blocks, chunk_chars)) = manifest.chunks.iter().enumerate().try_fold(
+        (0_i64, 0_i64),
+        |(blocks, chars), (i, chunk)| {
+            (i32::try_from(i).ok() == Some(chunk.index)
+                && chunk.block_count > 0
+                && i64::from(chunk.block_start) == blocks
+                && chunk.chars >= 0)
+                .then(|| {
+                    (
+                        blocks.saturating_add(i64::from(chunk.block_count)),
+                        chars.saturating_add(chunk.chars),
+                    )
+                })
+        },
+    ) else {
+        return false;
+    };
     if chunk_blocks != total_blocks || chunk_chars != manifest.total_chars {
         return false;
     }
 
-    for entry in &manifest.toc {
-        if entry.depth < 0
-            || entry.block < 0
-            || i64::from(entry.block) >= total_blocks
-            || entry.text_path.len() > Anchor::MAX_PATH
-            || entry.text_path.iter().any(|index| *index < 0)
-            || (entry.chunk >= 0 && manifest.chunk_for_block(entry.block) != Some(entry.chunk))
-        {
-            return false;
-        }
-    }
-    true
+    manifest.toc.iter().all(|entry| {
+        entry.depth >= 0
+            && entry.block >= 0
+            && i64::from(entry.block) < total_blocks
+            && entry.text_path.len() <= Anchor::MAX_PATH
+            && entry.text_path.iter().all(|&index| index >= 0)
+            && (entry.chunk < 0 || manifest.chunk_for_block(entry.block) == Some(entry.chunk))
+    })
 }
 
 #[cfg(test)]

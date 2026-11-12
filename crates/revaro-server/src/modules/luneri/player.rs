@@ -172,15 +172,15 @@ async fn library_player(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (g, _) = crate::modules::luneri::catalog::lookup_short(&s, id).await?;
+    let (g, _) = crate::modules::luneri::catalog::lookup_short(&s, &id).await?;
     static_response(s, engine_player(&g.engine)?, method, headers).await
 }
 async fn library_metadata(
     s: &Arc<AppState>,
-    id: String,
+    id: &str,
     user: &crate::auth::AuthUser,
 ) -> Result<serde_json::Value, ApiError> {
-    let (g, f) = crate::modules::luneri::catalog::lookup_short(s, id.clone()).await?;
+    let (g, f) = crate::modules::luneri::catalog::lookup_short(s, id).await?;
     let file_id = f.id.clone();
     s.db.call_api(move |c| {
         c.execute(
@@ -221,7 +221,7 @@ async fn library_metadata(
         return Ok(meta);
     }
     if f.kind == revaro_core::model::FileKind::Directory {
-        let files = crate::modules::luneri::catalog::directory_files(s, f.id).await?;
+        let files = crate::modules::luneri::catalog::directory_files(s, &f.id).await?;
         meta["directory"] = serde_json::Value::Bool(true);
         let versions: Vec<_> = files
             .iter()
@@ -241,18 +241,18 @@ async fn library_manifest(
     user: crate::auth::AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    library_metadata(&s, id, &user).await.map(Json)
+    library_metadata(&s, &id, &user).await.map(Json)
 }
 async fn library_index(
     State(s): State<Arc<AppState>>,
     user: crate::auth::AuthUser,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ApiError> {
-    let mut meta = library_metadata(&s, id.clone(), &user).await?;
+    let mut meta = library_metadata(&s, &id, &user).await?;
     if meta["runtime_only"] == true {
         return Ok(Json(meta));
     }
-    let (game, file) = super::catalog::lookup_short(&s, id.clone()).await?;
+    let (game, file) = super::catalog::lookup_short(&s, &id).await?;
     let prepared = match super::runtime::manifest(&s, &game.id, &file).await {
         Ok(value) => value,
         Err(error) => {
@@ -311,7 +311,7 @@ async fn library_runtime_object(
     Path((id, object)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (game, _) = super::catalog::lookup_short(&s, id).await?;
+    let (game, _) = super::catalog::lookup_short(&s, &id).await?;
     serve_runtime_object(s, game.id, object, headers).await
 }
 
@@ -407,7 +407,7 @@ async fn library_archive(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    let (_, file) = crate::modules::luneri::catalog::lookup_short(&s, id).await?;
+    let (_, file) = crate::modules::luneri::catalog::lookup_short(&s, &id).await?;
     if super::runtime::is_source(&file) {
         return Err(ApiError::not_found(
             "此游戏已替换为独立运行资源，不再提供 ZIP",

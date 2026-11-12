@@ -152,6 +152,32 @@ fn class(path: &str, query: Option<&str>) -> Option<&'static str> {
     }
 }
 
+fn is_default_query_param(path: &str, name: &str, val: &str) -> bool {
+    let common = matches!((name, val), ("q", "") | ("sort", "") | ("offset", "0"));
+    match path {
+        "/api/files" => {
+            common
+                || (name == "descending" && val == "false")
+                || (name == "sort" && val == "name")
+                || (name == "limit" && val == "100")
+                || (name == "parent_id" && val == revaro_core::ids::ROOT_ID)
+        }
+        "/api/library/items" => {
+            common
+                || matches!(
+                    (name, val),
+                    ("favorite", "false")
+                        | ("recent", "false")
+                        | ("opened_only", "false")
+                        | ("group_stacks", "false")
+                        | ("limit", "60")
+                        | ("sort", "created")
+                )
+        }
+        _ => false,
+    }
+}
+
 fn cache_key(request: &Request, revision: u64) -> String {
     let mut query =
         url::form_urlencoded::parse(request.uri().query().unwrap_or_default().as_bytes())
@@ -163,30 +189,7 @@ fn cache_key(request: &Request, revision: u64) -> String {
     // alias a valid request already in the cache.
     if !query.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         let path = request.uri().path();
-        query.retain(|(name, value)| {
-            let common = matches!(
-                (name.as_str(), value.as_str()),
-                ("q", "") | ("sort", "") | ("offset", "0")
-            );
-            let files_default = path == "/api/files"
-                && (common
-                    || (name == "descending" && value == "false")
-                    || (name == "sort" && value == "name")
-                    || (name == "limit" && value == "100")
-                    || (name == "parent_id" && value == revaro_core::ids::ROOT_ID));
-            let library_default = path == "/api/library/items"
-                && (common
-                    || matches!(
-                        (name.as_str(), value.as_str()),
-                        ("favorite", "false")
-                            | ("recent", "false")
-                            | ("opened_only", "false")
-                            | ("group_stacks", "false")
-                    )
-                    || (name == "limit" && value == "60")
-                    || (name == "sort" && value == "created"));
-            !(files_default || library_default)
-        });
+        query.retain(|(name, val)| !is_default_query_param(path, name, val));
     }
     // Length-delimited JSON keeps arbitrary searches out of the key grammar.
     format!(

@@ -351,18 +351,12 @@ pub async fn logout() {
 
 /// Change the signed-in user's login name.
 pub async fn change_username(request: &ChangeUsernameRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::patch("/api/profile/username"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    patch_empty("/api/profile/username", request).await
 }
 
 /// Change the signed-in user's password.
 pub async fn change_password(request: &ChangePasswordRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::patch("/api/auth/password"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    patch_empty("/api/auth/password", request).await
 }
 
 /// Read the administrator's TOTP state.
@@ -372,52 +366,34 @@ pub async fn fetch_totp_status() -> Result<TotpStatus, RequestError> {
 
 /// Begin TOTP enrollment and return the secret and QR data URL.
 pub async fn begin_totp_setup(request: &PasswordRequest) -> Result<TotpSetup, RequestError> {
-    let request = api_request(Request::post("/api/auth/totp/setup"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/auth/totp/setup", request).await
 }
 
 /// Confirm TOTP enrollment and receive one-time recovery codes.
 pub async fn enable_totp(request: &PasswordCodeRequest) -> Result<TotpRecovery, RequestError> {
-    let request = api_request(Request::post("/api/auth/totp/enable"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/auth/totp/enable", request).await
 }
 
 /// Generate a replacement set of recovery codes.
 pub async fn regenerate_totp_recovery_codes(
     request: &PasswordCodeRequest,
 ) -> Result<TotpRecovery, RequestError> {
-    let request = api_request(Request::post("/api/auth/totp/recovery-codes"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_json(request).await
+    post_json("/api/auth/totp/recovery-codes", request).await
 }
 
 /// Disable TOTP after re-verifying the password and second factor.
 pub async fn disable_totp(request: &PasswordCodeRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::delete("/api/auth/totp"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_json_empty("/api/auth/totp", request).await
 }
 
 /// Store a validated avatar data URL.
 pub async fn update_avatar(request: &AvatarRequest) -> Result<(), RequestError> {
-    let request = api_request(Request::put("/api/profile/avatar"))
-        .json(request)
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    put_empty("/api/profile/avatar", request).await
 }
 
 /// Remove the stored avatar.
 pub async fn delete_avatar() -> Result<(), RequestError> {
-    let request = api_request(Request::delete("/api/profile/avatar"))
-        .build()
-        .map_err(|error| request_transport(error.to_string()))?;
-    send_empty(request).await
+    delete_empty("/api/profile/avatar").await
 }
 
 /// A transport failure (offline, DNS, malformed body) carries no HTTP status.
@@ -448,6 +424,75 @@ where
         .build()
         .map_err(|error| request_transport(error.to_string()))?;
     send_json(request).await
+}
+
+pub(crate) async fn post_json<B, T>(path: &str, body: &B) -> Result<T, RequestError>
+where
+    B: serde::Serialize,
+    T: serde::de::DeserializeOwned,
+{
+    let request = api_request(Request::post(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_json(request).await
+}
+
+pub(crate) async fn post_empty<B>(path: &str, body: &B) -> Result<(), RequestError>
+where
+    B: serde::Serialize,
+{
+    let request = api_request(Request::post(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
+}
+
+pub(crate) async fn put_json<B, T>(path: &str, body: &B) -> Result<T, RequestError>
+where
+    B: serde::Serialize,
+    T: serde::de::DeserializeOwned,
+{
+    let request = api_request(Request::put(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_json(request).await
+}
+
+pub(crate) async fn put_empty<B>(path: &str, body: &B) -> Result<(), RequestError>
+where
+    B: serde::Serialize,
+{
+    let request = api_request(Request::put(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
+}
+
+pub(crate) async fn patch_empty<B>(path: &str, body: &B) -> Result<(), RequestError>
+where
+    B: serde::Serialize,
+{
+    let request = api_request(Request::patch(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
+}
+
+pub(crate) async fn delete_empty(path: &str) -> Result<(), RequestError> {
+    let request = api_request(Request::delete(path))
+        .build()
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
+}
+
+pub(crate) async fn delete_json_empty<B>(path: &str, body: &B) -> Result<(), RequestError>
+where
+    B: serde::Serialize,
+{
+    let request = api_request(Request::delete(path))
+        .json(body)
+        .map_err(|error| request_transport(error.to_string()))?;
+    send_empty(request).await
 }
 
 /// Send an already encoded JSON request and decode its success body.
