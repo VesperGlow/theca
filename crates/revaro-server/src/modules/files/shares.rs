@@ -9,7 +9,6 @@ use axum::{
 use revaro_core::{
     ApiError, Timestamp,
     features::{ShareEntry, ShareRequest, valid_share_slug},
-    luneri::sharing::{share_settings, validate_share_source},
     model::{FileKind, FileStatus, ShareStatus},
 };
 use rusqlite::{OptionalExtension, params};
@@ -24,7 +23,6 @@ fn db(error: rusqlite::Error) -> ApiError {
     tracing::error!(%error,"share query failed");
     ApiError::internal("database error")
 }
-type GameSettings = (String, Option<String>, Option<String>, Option<String>);
 
 fn decode(
     base: &str,
@@ -32,7 +30,6 @@ fn decode(
     created: String,
     expires: Option<String>,
     custom_slug: Option<String>,
-    (kind, engine, entry, key_config): GameSettings,
 ) -> Result<ShareStatus, ApiError> {
     let expires_at = expires
         .map(|s| Timestamp::parse(&s))
@@ -40,14 +37,11 @@ fn decode(
         .map_err(|_| ApiError::internal("invalid share timestamp"))?;
     Ok(ShareStatus {
         active: expires_at.is_none_or(|t| t > Timestamp::now()),
-        url: Some(format!(
-            "{base}/{}/{token}",
-            if kind == "galgame" { "g" } else { "s" }
-        )),
-        share_type: (kind == "galgame").then_some(kind),
-        engine,
-        entry,
-        key_config,
+        url: Some(format!("{base}/s/{token}")),
+        share_type: Some("file".to_owned()),
+        engine: None,
+        entry: None,
+        key_config: None,
         custom_slug,
         created_at: Some(
             Timestamp::parse(&created)
@@ -63,9 +57,9 @@ async fn status(
 ) -> Result<Json<ShareStatus>, ApiError> {
     let base = state.config.base_url.clone();
     state.db.call_api(move |c| {
-        let row = c.query_row("SELECT s.token,s.created_at,s.expires_at,s.custom_slug,s.share_type,s.engine,s.entry,s.key_config FROM shares s CROSS JOIN files f ON f.id=s.file_id WHERE s.file_id=?1 AND f.deleted_at IS NULL AND f.status='ready'", [&id],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,(r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)))).optional().map_err(db)?;
-        row.map_or_else(|| Ok(ShareStatus::default()), |(t,c,e,s,g)| decode(&base,t,c,e,s,g))
+        let row = c.query_row("SELECT s.token,s.created_at,s.expires_at,s.custom_slug FROM shares s CROSS JOIN files f ON f.id=s.file_id WHERE s.file_id=?1 AND f.deleted_at IS NULL AND f.status='ready'", [&id],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(db)?;
+        row.map_or_else(|| Ok(ShareStatus::default()), |(t,c,e,s)| decode(&base,t,c,e,s))
     }).await.map(Json)
 }
 async fn create(
@@ -82,11 +76,13 @@ async fn create(
             .unwrap_or_default()
     };
     let kind = input.share_type.as_deref().unwrap_or("file");
-    if !matches!(kind, "file" | "galgame") {
+    if kind != "file"
+        || input.engine.is_some()
+        || input.entry.is_some()
+        || input.key_config.is_some()
+    {
         return Err(ApiError::bad_request("unsupported share type"));
     }
-    let is_game = kind == "galgame";
-    let (engine, entry, key_config) = share_settings(&input)?;
     let custom_slug = input.custom_slug.filter(|slug| !slug.is_empty());
     if custom_slug
         .as_deref()
@@ -113,26 +109,18 @@ async fn create(
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
     });
     let base = state.config.base_url.clone();
-    let kind = kind.to_owned();
     let status = state.db.call_api(move |c| {
         let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(db)?;
         let file = lookup_file(&tx,&id).map_err(|_| ApiError::not_found("ready file not found"))?;
         if file.kind != FileKind::File || file.status != FileStatus::Ready {return Err(ApiError::not_found("ready file not found"));}
-        if is_game { validate_share_source(&file)?; }
         let taken: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM shares WHERE token=?1 AND file_id<>?2)", params![token,id], |row| row.get(0)).map_err(db)?;
         if taken {
             return Err(ApiError::conflict("这个链接后缀已被使用，请换一个"));
         }
-        let key_config = if engine.as_deref().and_then(revaro_core::luneri::engines::find).is_some_and(|adapter| adapter.key_config) {
-            match key_config {
-                Some(text) => (!text.trim().is_empty()).then_some(text),
-                None => tx.query_row("SELECT key_config FROM shares WHERE file_id=?1", [&id], |r| r.get::<_, Option<String>>(0)).optional().map_err(db)?.flatten(),
-            }
-        } else { None };
-        tx.execute("INSERT INTO shares(file_id,token,created_at,expires_at,custom_slug,share_type,engine,entry,key_config) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT(file_id) DO UPDATE SET token=excluded.token,created_at=excluded.created_at,expires_at=excluded.expires_at,custom_slug=excluded.custom_slug,share_type=excluded.share_type,engine=excluded.engine,entry=excluded.entry,key_config=excluded.key_config",
-            params![id,token,now.to_rfc3339(),expires_at.map(|t|t.to_rfc3339()),custom_slug,kind,engine,entry,key_config]).map_err(db)?;
+        tx.execute("INSERT INTO shares(file_id,token,created_at,expires_at,custom_slug,share_type,engine,entry,key_config) VALUES(?1,?2,?3,?4,?5,'file',NULL,NULL,NULL) ON CONFLICT(file_id) DO UPDATE SET token=excluded.token,created_at=excluded.created_at,expires_at=excluded.expires_at,custom_slug=excluded.custom_slug,share_type='file',engine=NULL,entry=NULL,key_config=NULL",
+            params![id,token,now.to_rfc3339(),expires_at.map(|t|t.to_rfc3339()),custom_slug]).map_err(db)?;
         tx.commit().map_err(db)?;
-        decode(&base,token,now.to_rfc3339(),expires_at.map(|t|t.to_rfc3339()),custom_slug,(kind,engine,entry,key_config))
+        decode(&base,token,now.to_rfc3339(),expires_at.map(|t|t.to_rfc3339()),custom_slug)
     }).await?;
     Ok((http::StatusCode::CREATED, Json(status)))
 }
@@ -166,8 +154,8 @@ async fn list(
     }
     let base = state.config.base_url.clone();
     state.db.call_api(move |c| {
-        let mut q=c.prepare("SELECT f.id,f.name,s.token,s.created_at,s.expires_at,s.custom_slug,s.share_type,s.engine,s.entry,s.key_config FROM shares s CROSS JOIN files f ON f.id=s.file_id WHERE f.deleted_at IS NULL AND f.status='ready' ORDER BY s.created_at DESC,s.file_id LIMIT 200 OFFSET ?1").map_err(db)?;
-        let rows=q.query_map([page.offset],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,(r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))).map_err(db)?;
-        rows.map(|r| {let(id,name,t,c,e,s,g)=r.map_err(db)?; Ok(ShareEntry {file_id:id,name,status:decode(&base,t,c,e,s,g)?})}).collect::<Result<Vec<_>,ApiError>>()
+        let mut q=c.prepare("SELECT f.id,f.name,s.token,s.created_at,s.expires_at,s.custom_slug FROM shares s CROSS JOIN files f ON f.id=s.file_id WHERE f.deleted_at IS NULL AND f.status='ready' ORDER BY s.created_at DESC,s.file_id LIMIT 200 OFFSET ?1").map_err(db)?;
+        let rows=q.query_map([page.offset],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).map_err(db)?;
+        rows.map(|r| {let(id,name,t,c,e,s)=r.map_err(db)?; Ok(ShareEntry {file_id:id,name,status:decode(&base,t,c,e,s)?})}).collect::<Result<Vec<_>,ApiError>>()
     }).await.map(Json)
 }

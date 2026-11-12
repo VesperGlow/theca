@@ -1,13 +1,6 @@
 //! Typed luneri API client; session, transport and errors are shared.
 use super::*;
 
-/// Read entry choices without downloading or extracting the game.
-pub async fn fetch_game_entries(
-    id: &str,
-) -> Result<revaro_core::features::GameEntries, RequestError> {
-    get_json(&format!("/api/files/{id}/game-entries")).await
-}
-
 pub async fn fetch_games() -> Result<Vec<revaro_core::luneri::Game>, RequestError> {
     get_json("/api/library/games").await
 }

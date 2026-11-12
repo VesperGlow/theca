@@ -1,14 +1,6 @@
 //! List ZIP names through the original storage reader; never extract game bytes.
-use crate::{auth::extract::AuthUser, state::AppState};
-use axum::{
-    Json,
-    extract::{Path, State},
-};
-use revaro_core::{
-    ApiError,
-    features::GameEntries,
-    model::{FileKind, FileStatus},
-};
+use crate::state::AppState;
+use revaro_core::ApiError;
 use serde::Serialize;
 use std::{
     io::{Read, Seek, SeekFrom},
@@ -105,105 +97,6 @@ fn bounded_directory(reader: &mut DirectoryReader) -> std::io::Result<()> {
     }
     reader.seek(SeekFrom::Start(0))?;
     Ok(())
-}
-
-pub async fn list(
-    State(state): State<Arc<AppState>>,
-    _user: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<GameEntries>, ApiError> {
-    let file = state
-        .db
-        .call_api(move |c| {
-            crate::modules::files::service::lookup_file(c, &id)
-                .map_err(|_| ApiError::not_found("ready file not found"))
-        })
-        .await?;
-    if file.kind != FileKind::File
-        || file.status != FileStatus::Ready
-        || !file.name.to_ascii_lowercase().ends_with(".zip")
-    {
-        return Err(ApiError::bad_request("请选择已上传完成的游戏 ZIP"));
-    }
-    let permit = state
-        .zip_slots
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::too_many_requests("正在读取其他 ZIP 目录，请稍后重试"))?;
-    let object = state
-        .files
-        .open(&file.object_key)
-        .await
-        .map_err(|_| ApiError::new(502, "无法读取游戏 ZIP"))?;
-    let runtime = tokio::runtime::Handle::current();
-    let entries = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        let mut reader = DirectoryReader {
-            reader: object.reader,
-            runtime,
-            remaining: 8 << 20,
-        };
-        // Bound ZIP64's declared count before ZipArchive reserves metadata storage.
-        bounded_directory(&mut reader)
-            .map_err(|_| ApiError::bad_request("无法读取 ZIP 目录，归档可能已损坏或目录过大"))?;
-        let zip = zip::ZipArchive::new(reader)
-            .map_err(|_| ApiError::bad_request("无法读取 ZIP 目录，归档可能已损坏或目录过大"))?;
-        if zip.len() > 65_536 {
-            return Err(ApiError::bad_request("ZIP 目录条目过多"));
-        }
-        let mut names = Vec::with_capacity(zip.len());
-        for index in 0..zip.len() {
-            let name = zip
-                .name_for_index(index)
-                .and_then(Result::ok)
-                .ok_or_else(|| ApiError::bad_request("无法读取 ZIP 文件名"))?;
-            names.push(name.into_owned());
-        }
-        // Match VLFS.findCommonZipPrefix: strip exactly one shared top directory.
-        let prefix = names
-            .first()
-            .and_then(|name| name.split_once('/'))
-            .map(|(top, _)| format!("{top}/"))
-            .filter(|prefix| names.iter().all(|name| name.starts_with(prefix)));
-        let mut entries: Vec<String> = names
-            .into_iter()
-            .map(|name| match &prefix {
-                Some(prefix) => name[prefix.len()..].to_owned(),
-                None => name,
-            })
-            .filter(|name| {
-                revaro_core::luneri::engines::ENGINES
-                    .iter()
-                    .any(|adapter| adapter.accepts(name))
-            })
-            .collect();
-        entries.sort_by(|a, b| {
-            a.matches('/')
-                .count()
-                .cmp(&b.matches('/').count())
-                .then_with(|| a.cmp(b))
-        });
-        entries.dedup();
-        let engines = entries
-            .iter()
-            .flat_map(|entry| {
-                revaro_core::luneri::engines::ENGINES
-                    .iter()
-                    .filter(move |adapter| adapter.accepts(entry))
-                    .map(|adapter| adapter.id)
-            })
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        Ok::<_, ApiError>((entries, engines))
-    })
-    .await
-    .map_err(|_| ApiError::internal("读取 ZIP 目录失败"))??;
-    Ok(Json(GameEntries {
-        entries: entries.0,
-        engines: entries.1,
-    }))
 }
 
 /// Return the seek metadata needed by the browser Siglus VFS. The archive is

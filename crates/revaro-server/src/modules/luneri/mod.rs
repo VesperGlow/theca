@@ -14,10 +14,6 @@ pub(crate) fn routes() -> Router<Arc<AppState>> {
     catalog::routes()
         .merge(runtime::routes())
         .merge(saves::routes())
-        .route(
-            "/files/{id}/game-entries",
-            axum::routing::get(entries::list),
-        )
 }
 pub(crate) use player::routes as public_routes;
 

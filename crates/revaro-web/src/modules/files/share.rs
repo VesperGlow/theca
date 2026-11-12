@@ -5,13 +5,9 @@
 //! sharing without leaving the file browser.
 
 use leptos::prelude::*;
-use revaro_core::{
-    luneri::engines::{ENGINES, find},
-    model::File,
-};
+use revaro_core::model::File;
 
 use crate::components::dialogs::DialogBackdrop;
-use crate::components::menu::{ActionMenu, MenuIcon};
 use crate::logic::format::format_date;
 
 /// The reference share dialog's complete state and actions.
@@ -24,10 +20,6 @@ pub fn ShareDialog(
     expires_at: RwSignal<String>,
     expiry: RwSignal<String>,
     custom_slug: RwSignal<String>,
-    share_type: RwSignal<String>,
-    engine: RwSignal<String>,
-    entry: RwSignal<String>,
-    key_config: RwSignal<String>,
     busy: RwSignal<bool>,
     error: RwSignal<String>,
     copied: RwSignal<bool>,
@@ -36,66 +28,7 @@ pub fn ShareDialog(
     on_revoke: Callback<()>,
     on_create: Callback<bool>,
 ) -> impl IntoView {
-    let is_zip = file.name.to_ascii_lowercase().ends_with(".zip");
-    let file_id = file.id.clone();
-    let entries = RwSignal::new(Vec::<String>::new());
-    let entries_loaded = RwSignal::new(false);
-    let entries_busy = RwSignal::new(false);
-    let entries_error = RwSignal::new(String::new());
-    let engines = RwSignal::new(Vec::<String>::new());
-    let load_entries = Callback::new(move |(): ()| {
-        if entries_busy.get_untracked() {
-            return;
-        }
-        entries_loaded.set(true);
-        entries_busy.set(true);
-        entries_error.set(String::new());
-        let file_id = file_id.clone();
-        leptos::task::spawn_local(async move {
-            let result = crate::api::luneri::fetch_game_entries(&file_id).await;
-            if entries_loaded.try_get_untracked().is_none() {
-                return;
-            }
-            match result {
-                Ok(found) => {
-                    if !found.engines.contains(&engine.get_untracked()) {
-                        engine.set(
-                            found
-                                .engines
-                                .first()
-                                .cloned()
-                                .unwrap_or_else(|| "kirikiri2".to_owned()),
-                        );
-                    }
-                    engines.set(found.engines);
-                    if !found.entries.contains(&entry.get_untracked()) {
-                        entry.set(if found.entries.len() == 1 {
-                            found.entries[0].clone()
-                        } else {
-                            String::new()
-                        });
-                    }
-                    entries.set(found.entries);
-                }
-                Err(error) => entries_error.set(error.message),
-            }
-            entries_busy.set(false);
-        });
-    });
-    let initial_load = load_entries.clone();
-    Effect::new(move |_| {
-        if share_type.get() == "galgame" && !entries_loaded.get_untracked() {
-            initial_load.run(());
-        }
-    });
-    let cannot_create = move || {
-        busy.get()
-            || (share_type.get() == "galgame"
-                && (entries_busy.get()
-                    || !entries_error.get().is_empty()
-                    || engine.get().is_empty()
-                    || !entries.get().contains(&entry.get())))
-    };
+    let cannot_create = move || busy.get();
     let file_name = file.name;
     let file_title = file_name.clone();
     let close_backdrop = on_close.clone();
@@ -120,68 +53,9 @@ pub fn ShareDialog(
                     </div>
                     <button type="button" aria-label="关闭" on:click=move |_| close_header.run(())>"×"</button>
                 </header>
-                <label class="share-description">"分享类型 "
-                    <select aria-label="分享类型" prop:value=move || share_type.get() prop:disabled=move || busy.get() on:change=move |e| share_type.set(event_target_value(&e))>
-                        <option value="file">"普通文件分享"</option>
-                        <option value="galgame" disabled=!is_zip>"Galgame 分享（完整 ZIP）"</option>
-                    </select>
-                </label>
-                <Show when=move || share_type.get() == "galgame">
-                    <label class="share-description">"游戏引擎 "
-                        <select aria-label="游戏引擎" prop:value=move || engine.get() prop:disabled=move || busy.get() on:change=move |e| {
-                            let value = event_target_value(&e);
-                            engine.set(value.clone());
-                            let valid = find(&value).is_some_and(|adapter| adapter.accepts(&entry.get_untracked()));
-                            if !valid { entry.set(entries.get_untracked().iter().find(|path| find(&value).is_some_and(|adapter| adapter.accepts(path))).cloned().unwrap_or_default()); }
-                        }>
-                            {ENGINES.iter().map(|adapter| view! {
-                                <option value=adapter.id prop:disabled=move || !engines.get().iter().any(|id| id == adapter.id)>{adapter.label}</option>
-                            }).collect_view()}
-                        </select>
-                    </label>
-                    <div class="share-entry-picker">
-                        <span>"入口文件"</span>
-                        <ActionMenu label="入口文件".to_owned() icon=MenuIcon::Link
-                            disabled=Signal::derive(move || busy.get() || entries_busy.get() || entries.get().is_empty())
-                            text=Signal::derive(move || if entries_busy.get() { "正在读取 ZIP 目录…".to_owned() } else if entry.get().is_empty() { "请选择启动入口".to_owned() } else { entry.get() })
-                            panel_class="share-entry-options".to_owned() viewport_bound=true>
-                            <div role="listbox" aria-label="游戏入口列表">
-                                {move || entries.get().into_iter().filter(|path| {
-                                    find(&engine.get()).is_some_and(|adapter| adapter.accepts(path))
-                                }).map(|path| {
-                                    let selected_path = path.clone();
-                                    let value = path.clone();
-                                    view! {
-                                        <button type="button" role="option" data-close-menu="true"
-                                            aria-selected=move || (entry.get() == selected_path).to_string()
-                                            on:click=move |_| entry.set(value.clone())>{path}</button>
-                                    }
-                                }).collect_view()}
-                            </div>
-                        </ActionMenu>
-                    </div>
-                    <Show when=move || !entries_busy.get() && entries_loaded.get() && entries.get().is_empty() && entries_error.get().is_empty()>
-                        <p class="form-error">"ZIP 中没有找到可识别的游戏资源（Kirikiri2、SiglusEngine 或 BGI）。"</p>
-                    </Show>
-                    <Show when=move || !entries_error.get().is_empty()>
-                        <p class="form-error">{move || entries_error.get()} <button type="button" on:click=move |_| load_entries.run(())>"重新读取"</button></p>
-                    </Show>
-                    <Show when=move || find(&engine.get()).is_some_and(|adapter| adapter.key_config)>
-                        <details class="share-description">
-                            <summary>"游戏配置（可选）"</summary>
-                            <label>"key.toml"
-                                <textarea aria-label="Siglus key.toml" rows="4" maxlength="16384"
-                                    placeholder="需要专用配置的游戏可粘贴 key.toml；ZIP 内已有则无需填写。"
-                                    prop:value=move || key_config.get() prop:disabled=move || busy.get()
-                                    on:input=move |e| key_config.set(event_target_value(&e)) />
-                            </label>
-                        </details>
-                    </Show>
-                    <p class="share-slug-help">"点击入口展开选项，选中后自动收起。其余资源会一同按需加载，存档保存在浏览器。"</p>
-                </Show>
                 <label class="share-slug-label" for="share-custom-slug">"自定义链接后缀（可选）"</label>
                 <div class="share-slug-field">
-                    <span>{move || format!("{base_url}/{}/", if share_type.get() == "galgame" { "g" } else { "s" })}</span>
+                    <span>{move || format!("{base_url}/s/")}</span>
                     <input
                         id="share-custom-slug"
                         type="text"
