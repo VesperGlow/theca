@@ -110,6 +110,7 @@ pub(crate) async fn static_response(
             | "bgi/pkg/SOURCE_REVISION"
             | "bgi/pkg/SHA256SUMS"
             | "bgi/ENGINE-LICENSE.txt"
+            | "catsystem2/index.html"
     ) {
         return Err(ApiError::not_found("player asset not found"));
     }
