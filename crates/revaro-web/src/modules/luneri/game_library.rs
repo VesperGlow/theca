@@ -200,6 +200,13 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
             .filter(|g| g.engine == "bgi")
             .count()
     });
+    let cs2_count = Memo::new(move |_| {
+        games
+            .get()
+            .into_iter()
+            .filter(|g| g.engine == "catsystem2")
+            .count()
+    });
 
     view! {
         <main class="library-main game-library">
@@ -265,6 +272,18 @@ pub fn GameLibrary(query: RwSignal<String>, on_unauthorized: Callback<()>) -> im
                         <span>"BGI"</span>
                         <Show when=move || bgi_count.get() != 0>
                             <span class="pill-badge">{move || bgi_count.get()}</span>
+                        </Show>
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        class="game-pill-btn"
+                        class:active=move || engine_filter.get() == "catsystem2"
+                        aria-selected=move || engine_filter.get() == "catsystem2"
+                        on:click=move |_| engine_filter.set("catsystem2".to_owned())>
+                        <span>"CatSystem2"</span>
+                        <Show when=move || cs2_count.get() != 0>
+                            <span class="pill-badge">{move || cs2_count.get()}</span>
                         </Show>
                     </button>
                 </div>

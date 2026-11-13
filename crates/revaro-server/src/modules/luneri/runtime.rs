@@ -83,10 +83,16 @@ pub(crate) fn is_boot_asset(path: &str) -> bool {
         "scene.chs",
         "system.arc",
         "sysprg.arc",
+        "scene.int",
+        "fes.int",
+        "kcs.int",
+        "kx2.int",
+        "config.int",
+        "direct.dat",
     ];
     const EXTENSIONS: &[&str] = &[
         ".xp3", "._bp", ".hvl", ".pak", ".ini", ".cfg", ".dbs", ".tcr", ".cgm", ".def", ".tbl",
-        ".json", ".ttf", ".otf", ".fon", ".woff", ".woff2",
+        ".json", ".ttf", ".otf", ".fon", ".woff", ".woff2", ".int",
     ];
     const SCRIPTS: &[&str] = &[
         "system.tjs",
@@ -141,6 +147,15 @@ pub(crate) fn startup_paths(manifest: &Manifest, entry: &str) -> Vec<String> {
         &["Gameexe.dat", "Scene.pck"]
     } else if entry.eq_ignore_ascii_case("system.arc") {
         &["system.arc", "sysprg.arc"]
+    } else if entry.eq_ignore_ascii_case("scene.int") {
+        &[
+            "config.int",
+            "direct.dat",
+            "fes.int",
+            "kcs.int",
+            "kx2.int",
+            "scene.int",
+        ]
     } else {
         return Vec::new();
     };
@@ -221,7 +236,10 @@ pub(crate) async fn read_source(s: &AppState, file: &File) -> Result<Manifest, A
     }
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(failure)?;
     if manifest.format != FORMAT
-        || !matches!(manifest.engine.as_str(), "siglus" | "kirikiri2" | "bgi")
+        || !matches!(
+            manifest.engine.as_str(),
+            "siglus" | "kirikiri2" | "bgi" | "catsystem2"
+        )
     {
         return Err(failure("不支持的游戏运行资源格式"));
     }
@@ -307,9 +325,12 @@ async fn requeue(
     if is_source(&file) {
         return Err(ApiError::conflict("游戏已使用独立运行资源，无需重新解压"));
     }
-    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2" | "bgi") {
+    if !matches!(
+        game.engine.as_str(),
+        "siglus" | "kirikiri2" | "bgi" | "catsystem2"
+    ) {
         return Err(ApiError::bad_request(
-            "当前预处理版本仅支持 Siglus/KiriKiri2/BGI；其他引擎继续使用原路径",
+            "当前预处理版本仅支持 Siglus/KiriKiri2/BGI/CatSystem2；其他引擎继续使用原路径",
         ));
     }
     enqueue(&s, &id).await?;
@@ -504,8 +525,11 @@ async fn build(s: &Arc<AppState>, id: &str) -> Result<(), String> {
     let (game, file) = super::catalog::lookup(s, id)
         .await
         .map_err(|e| e.to_string())?;
-    if !matches!(game.engine.as_str(), "siglus" | "kirikiri2" | "bgi") {
-        return Err("此版本仅预处理 Siglus/KiriKiri2/BGI".into());
+    if !matches!(
+        game.engine.as_str(),
+        "siglus" | "kirikiri2" | "bgi" | "catsystem2"
+    ) {
+        return Err("此版本仅预处理 Siglus/KiriKiri2/BGI/CatSystem2".into());
     }
     if is_source(&file) {
         let id_owned = id.to_owned();

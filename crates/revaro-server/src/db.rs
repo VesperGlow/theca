@@ -192,6 +192,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "028_bgi_engine.sql",
         sql: include_str!("../migrations/028_bgi_engine.sql"),
     },
+    Migration {
+        version: 29,
+        name: "029_catsystem2_engine.sql",
+        sql: include_str!("../migrations/029_catsystem2_engine.sql"),
+    },
 ];
 
 /// Failure modes of opening, migrating or querying the database.

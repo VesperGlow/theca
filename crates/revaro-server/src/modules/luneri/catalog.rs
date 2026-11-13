@@ -297,11 +297,13 @@ async fn save(
         tx.commit().map_err(db)?;
         Ok(Json(result))
     }).await?;
-    if matches!(result.0.engine.as_str(), "siglus" | "kirikiri2" | "bgi")
-        && super::runtime::manifest(&s, &id, &file)
-            .await
-            .unwrap_or(None)
-            .is_none()
+    if matches!(
+        result.0.engine.as_str(),
+        "siglus" | "kirikiri2" | "bgi" | "catsystem2"
+    ) && super::runtime::manifest(&s, &id, &file)
+        .await
+        .unwrap_or(None)
+        .is_none()
     {
         super::runtime::enqueue(&s, &id).await?;
     }

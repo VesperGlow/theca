@@ -37,7 +37,16 @@ pub const BGI: Engine = Engine {
     key_config: false,
 };
 
-pub const ENGINES: &[Engine] = &[KIRIKIRI, SIGLUS, BGI];
+pub const CATSYSTEM2: Engine = Engine {
+    id: "catsystem2",
+    label: "CatSystem2",
+    player: "catsystem2/index.html",
+    entries: &["scene.int", "kcs.int", "fes.int", "config.int"],
+    extension: Some(".int"),
+    key_config: false,
+};
+
+pub const ENGINES: &[Engine] = &[KIRIKIRI, SIGLUS, BGI, CATSYSTEM2];
 
 pub fn find(id: &str) -> Option<&'static Engine> {
     ENGINES.iter().find(|engine| engine.id == id)
@@ -72,6 +81,9 @@ mod tests {
         assert!(find("siglus").unwrap().accepts("Scene.chs"));
         assert!(find("bgi").unwrap().accepts("system.arc"));
         assert!(find("bgi").unwrap().accepts("sysprg.arc"));
+        assert!(find("catsystem2").unwrap().accepts("scene.int"));
+        assert!(find("catsystem2").unwrap().accepts("kcs.int"));
+        assert!(find("catsystem2").unwrap().accepts("sub/scene.int"));
         for path in ["../Scene.pck", "sub/Scene.pck", "C:\\Scene.pck", "data.xp3"] {
             assert!(!find("siglus").unwrap().accepts(path));
         }
