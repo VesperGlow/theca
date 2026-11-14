@@ -587,19 +587,26 @@ pub(crate) async fn try_serve_alac_as_flac(
     }
     let flac_path = cache_dir.join(format!("{}_{}.flac", file.id, file.etag));
 
+    let lock_key = format!("{}_{}", file.id, file.etag);
+    let _guard = state.media.audio_transcode_lock(&lock_key).await;
+
     if tokio::fs::metadata(&flac_path).await.is_err() {
         let temp_path = flac_path.with_extension(format!("tmp.{}", crate::ids::new_id()));
         let temp_path_clone = temp_path.clone();
         let src_path_clone = src_path.clone();
         let success = tokio::task::spawn_blocking(move || {
-            std::process::Command::new("ffmpeg")
+            let res = std::process::Command::new("ffmpeg")
                 .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
                 .arg(&src_path_clone)
                 .args(["-map", "0:a:0", "-c:a", "flac", "-f", "flac"])
                 .arg(&temp_path_clone)
                 .status()
                 .map(|s| s.success())
-                .unwrap_or(false)
+                .unwrap_or(false);
+            if !res {
+                let _ = std::fs::remove_file(&temp_path_clone);
+            }
+            res
         })
         .await
         .unwrap_or(false);

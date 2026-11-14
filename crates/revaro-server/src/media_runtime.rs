@@ -25,6 +25,7 @@ pub struct MediaRuntime {
     pub video_slots: Arc<tokio::sync::Semaphore>,
     metadata_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     thumbnail_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    audio_transcode_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     video_thumbnail_jobs: Mutex<HashSet<String>>,
 }
 
@@ -39,6 +40,7 @@ impl MediaRuntime {
             video_slots: Arc::new(tokio::sync::Semaphore::new(1)),
             metadata_locks: Mutex::new(HashMap::new()),
             thumbnail_locks: Mutex::new(HashMap::new()),
+            audio_transcode_locks: Mutex::new(HashMap::new()),
             video_thumbnail_jobs: Mutex::new(HashSet::new()),
         }
     }
@@ -52,6 +54,12 @@ impl MediaRuntime {
     /// Serialize one derived thumbnail or cover build.
     pub async fn thumbnail_lock(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
         let lock = self.lock_for(key, &self.thumbnail_locks);
+        lock.lock_owned().await
+    }
+
+    /// Serialize on-demand audio transcode for one file id and source version.
+    pub async fn audio_transcode_lock(&self, key: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = self.lock_for(key, &self.audio_transcode_locks);
         lock.lock_owned().await
     }
 
