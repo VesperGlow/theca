@@ -19,8 +19,9 @@ WORKDIR /src/ffmpeg
 RUN ./configure \
       --prefix=/opt/revaro/ffmpeg \
       --disable-autodetect \
-      --disable-doc --disable-debug --disable-ffplay --disable-network --disable-postproc \
-      --disable-programs --disable-encoders --disable-muxers \
+      --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-network --disable-postproc \
+      --disable-encoders --disable-muxers \
+      --enable-encoder=flac --enable-muxer=flac \
       --enable-zlib --enable-decoder=png,mjpeg \
       --enable-avdevice --enable-shared --enable-pthreads \
     && make -j"$(nproc)" && make install \
@@ -118,10 +119,11 @@ RUN apt-get -o Acquire::Retries=5 update \
 
 COPY --from=rust-build /artifacts/revaro /usr/local/bin/revaro
 COPY --from=rust-build /artifacts/web /opt/revaro/web
-# Shared media libraries only; no conversion binaries or sidecar process.
+COPY --from=ffmpeg /opt/revaro/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
+# Shared media libraries for revaro media inspection and ffmpeg CLI runtime.
 COPY --from=ffmpeg /opt/revaro/ffmpeg/lib/libav*.so* /usr/local/lib/
 COPY --from=ffmpeg /opt/revaro/ffmpeg/lib/libsw*.so* /usr/local/lib/
-RUN strip --strip-unneeded /usr/local/lib/libav*.so* /usr/local/lib/libsw*.so* 2>/dev/null || true \
+RUN strip --strip-unneeded /usr/local/bin/ffmpeg /usr/local/lib/libav*.so* /usr/local/lib/libsw*.so* 2>/dev/null || true \
     && ldconfig
 
 ENV HOME=/data \
