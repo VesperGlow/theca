@@ -107,6 +107,9 @@ pub struct AudioMedia {
     /// Whether an embedded cover exists.
     #[serde(default, deserialize_with = "null_default")]
     pub has_cover: bool,
+    /// Stream URL for playback (e.g. /api/files/{id}/audio/stream).
+    #[serde(default, deserialize_with = "null_default")]
+    pub stream_url: String,
 }
 
 /// A timed cue within one track, never a separate audio file.
@@ -281,6 +284,7 @@ mod tests {
             }],
             cover_url: "/api/files/x/thumbnail?v=1".into(),
             has_cover: true,
+            stream_url: "/api/files/x/audio/stream".into(),
             subtitles: Vec::new(),
         };
         let json = serde_json::to_value(&body).unwrap();

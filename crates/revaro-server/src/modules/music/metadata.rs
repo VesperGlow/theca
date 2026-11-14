@@ -11,7 +11,9 @@ use revaro_core::model::File;
 use rusqlite::OptionalExtension;
 use std::sync::Arc;
 pub(super) fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/files/{id}/audio", get(audio_media_info))
+    Router::new()
+        .route("/files/{id}/audio", get(audio_media_info))
+        .route("/files/{id}/audio/stream", get(audio_media_stream))
 }
 /// `GET /api/files/{id}/audio`.
 async fn audio_media_info(
@@ -58,6 +60,7 @@ async fn audio_media_info(
             })
             .collect();
     }
+    let stream_url = format!("/api/files/{}/audio/stream", file.id);
     Ok(Json(revaro_core::api::media::AudioMedia {
         duration,
         chapters,
@@ -68,7 +71,25 @@ async fn audio_media_info(
             String::new()
         },
         has_cover,
+        stream_url,
     }))
+}
+
+/// `GET /api/files/{id}/audio/stream`.
+async fn audio_media_stream(
+    State(state): State<Arc<AppState>>,
+    _user: AuthUser,
+    PathParam(id): PathParam<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<axum::response::Response, revaro_core::ApiError> {
+    let file = ready_media_file(
+        state.clone(),
+        id,
+        MediaKind::Audio,
+        "ready audio file not found",
+    )
+    .await?;
+    file_routes::serve_file(state, file, true, headers).await
 }
 
 /// Sidecars are ordinary library files in the same logical folder. Object keys

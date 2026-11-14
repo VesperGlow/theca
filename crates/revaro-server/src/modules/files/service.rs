@@ -108,7 +108,7 @@ pub(crate) fn lookup_file_any(
 /// Only unreserved characters survive literally; everything else (spaces
 /// included) becomes `%XX`, which is what makes non-ASCII names work without an
 /// ambiguous header.
-pub(super) fn encode_filename(name: &str) -> String {
+pub(crate) fn encode_filename(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for byte in name.as_bytes() {
         let unreserved = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~');
@@ -138,6 +138,18 @@ pub(crate) async fn serve_file(
         return Err(ApiError::unsupported_media_type(
             "preview is not available for this file type",
         ));
+    }
+
+    if inline
+        && revaro_core::classify::is_audio(&file)
+        && let Ok(Some(resp)) = crate::services::media::try_serve_alac_as_flac(
+            state.clone(),
+            &file,
+            request_headers.clone(),
+        )
+        .await
+    {
+        return Ok(resp);
     }
 
     let mime =

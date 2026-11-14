@@ -556,6 +556,98 @@ fn schedule_video_thumbnail(state: Arc<AppState>, file: File, key: String) {
     });
 }
 
+/// If the file is an ALAC audio track, transcode it to FLAC and serve it.
+/// Browsers outside of Safari (Chrome, Firefox, Edge) do not natively support ALAC decoding,
+/// but FLAC is universally supported, lossless, and supports standard HTTP Range requests.
+pub(crate) async fn try_serve_alac_as_flac(
+    state: Arc<AppState>,
+    file: &File,
+    request_headers: http::HeaderMap,
+) -> Result<Option<axum::response::Response>, ApiError> {
+    let probe = ensure_media_metadata(state.clone(), file.clone())
+        .await
+        .ok();
+    let is_alac = probe
+        .as_ref()
+        .map(|p| p.audio_codec.eq_ignore_ascii_case("alac"))
+        .unwrap_or(false);
+    if !is_alac {
+        return Ok(None);
+    }
+
+    let src_path = match state.store.path_for(&file.object_key) {
+        Ok(path) => path,
+        Err(_) => return Ok(None),
+    };
+
+    let cache_dir = state.store.root().join("cache").join("alac_flac");
+    if let Err(err) = tokio::fs::create_dir_all(&cache_dir).await {
+        tracing::warn!(%err, "failed to create alac cache dir");
+        return Ok(None);
+    }
+    let flac_path = cache_dir.join(format!("{}_{}.flac", file.id, file.etag));
+
+    if tokio::fs::metadata(&flac_path).await.is_err() {
+        let temp_path = flac_path.with_extension(format!("tmp.{}", crate::ids::new_id()));
+        let temp_path_clone = temp_path.clone();
+        let src_path_clone = src_path.clone();
+        let success = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("ffmpeg")
+                .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+                .arg(&src_path_clone)
+                .args(["-map", "0:a:0", "-c:a", "flac", "-f", "flac"])
+                .arg(&temp_path_clone)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false)
+        })
+        .await
+        .unwrap_or(false);
+
+        if success {
+            if let Err(err) = tokio::fs::rename(&temp_path, &flac_path).await {
+                tracing::warn!(%err, "failed to rename temp flac");
+                let _ = tokio::fs::remove_file(&temp_path).await;
+                return Ok(None);
+            }
+        } else {
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return Ok(None);
+        }
+    }
+
+    let flac_file = match tokio::fs::File::open(&flac_path).await {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let meta = match flac_file.metadata().await {
+        Ok(m) => m,
+        Err(_) => return Ok(None),
+    };
+
+    let stem = file
+        .name
+        .rsplit_once('.')
+        .map_or(file.name.as_str(), |(s, _)| s);
+    let disposition = format!(
+        "inline; filename*=UTF-8''{}",
+        file_routes::encode_filename(&format!("{stem}.flac"))
+    );
+    let validator = format!("alac-flac-{}", file.etag);
+
+    let response = crate::transfer::serve_reader(
+        Box::new(flac_file),
+        meta.len(),
+        &validator,
+        "audio/flac",
+        &disposition,
+        request_headers,
+    )
+    .await?;
+
+    Ok(Some(response))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -623,6 +715,41 @@ mod tests {
             "cookie",
             format!("{}=media-route-session", crate::auth::SESSION_COOKIE),
         );
+        if method != "GET" {
+            builder = builder.header("origin", "http://localhost:8080");
+        }
+        let response = crate::router::build(state.clone())
+            .oneshot(builder.body(Body::empty()).expect("request builds"))
+            .await
+            .expect("request completes");
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("response body collects")
+            .to_bytes()
+            .to_vec();
+        (status, headers, body)
+    }
+
+    async fn request_with_headers(
+        state: &Arc<AppState>,
+        method: &str,
+        uri: &str,
+        headers: HeaderMap,
+    ) -> (StatusCode, HeaderMap, Vec<u8>) {
+        authenticate(state).await;
+        let mut builder = Request::builder().method(method).uri(uri).header(
+            "cookie",
+            format!("{}=media-route-session", crate::auth::SESSION_COOKIE),
+        );
+        for (k, v) in headers {
+            if let Some(k) = k {
+                builder = builder.header(k, v);
+            }
+        }
         if method != "GET" {
             builder = builder.header("origin", "http://localhost:8080");
         }
@@ -1090,5 +1217,92 @@ mod tests {
         let media: revaro_core::media::AudioMedia = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(media.subtitles[0].text, "Updated");
         assert_eq!(media.chapters[0].title, "Intro");
+    }
+
+    fn alac_fixture() -> Vec<u8> {
+        let temp_dir = std::env::temp_dir();
+        let out_path = temp_dir.join(format!("fixture-{}.m4a", crate::ids::new_id()));
+        let status = std::process::Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:duration=1",
+                "-c:a",
+                "alac",
+            ])
+            .arg(&out_path)
+            .status();
+        if let Ok(s) = status
+            && s.success()
+        {
+            let data = std::fs::read(&out_path).unwrap_or_default();
+            let _ = std::fs::remove_file(&out_path);
+            data
+        } else {
+            Vec::new()
+        }
+    }
+
+    #[tokio::test]
+    async fn alac_playback_transcodes_to_flac_and_supports_stream_route() {
+        let fixture = alac_fixture();
+        if fixture.is_empty() {
+            return;
+        }
+        let state = state().await;
+        insert_ready_file(
+            &state,
+            "track-alac",
+            "test_track.m4a",
+            "audio/mp4",
+            &fixture,
+        )
+        .await;
+
+        let (status, _, body) = request(&state, "GET", "/api/files/track-alac/audio").await;
+        assert_eq!(status, StatusCode::OK);
+        let media: revaro_core::media::AudioMedia = serde_json::from_slice(&body).unwrap();
+        assert_eq!(media.stream_url, "/api/files/track-alac/audio/stream");
+
+        let (status, headers, stream_bytes) =
+            request(&state, "GET", "/api/files/track-alac/audio/stream").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers.get(http::header::CONTENT_TYPE).unwrap(),
+            "audio/flac"
+        );
+        assert!(stream_bytes.len() >= 4);
+        assert_eq!(&stream_bytes[..4], b"fLaC");
+
+        let mut range_headers = HeaderMap::new();
+        range_headers.insert(http::header::RANGE, "bytes=0-3".parse().unwrap());
+        let (status, headers, range_bytes) = request_with_headers(
+            &state,
+            "GET",
+            "/api/files/track-alac/preview",
+            range_headers,
+        )
+        .await;
+        assert_eq!(status, StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            headers.get(http::header::CONTENT_TYPE).unwrap(),
+            "audio/flac"
+        );
+        assert_eq!(&range_bytes[..4], b"fLaC");
+
+        let (status, headers, dl_bytes) =
+            request(&state, "GET", "/api/files/track-alac/download").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers.get(http::header::CONTENT_TYPE).unwrap(),
+            "audio/mp4"
+        );
+        assert_eq!(dl_bytes.len(), fixture.len());
+        assert_eq!(dl_bytes, fixture);
     }
 }
