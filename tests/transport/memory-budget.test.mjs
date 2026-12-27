@@ -9,7 +9,7 @@ for (const [memory, expected] of [[undefined, 8], [2, 8], [4, 32], [8, 32]]) {
       if (previous) Object.defineProperty(globalThis, 'navigator', previous);
       else delete globalThis.navigator;
     });
-    const { policy } = await import(`../../crates/revaro-web/static/transport-core.js?memory-budget=${memory}`);
+    const { policy } = await import(`../../crates/theca-web/static/transport-core.js?memory-budget=${memory}`);
     assert.equal(policy.memoryBytes, expected * 1024 * 1024);
     assert.equal(policy.cacheWriteBytes, 8 * 1024 * 1024);
     assert.equal(policy.lanes, 3);

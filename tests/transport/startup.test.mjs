@@ -20,7 +20,7 @@ test('optional worker activation never blocks mounting or duplicates playback wa
   globalThis.setTimeout = (...args) => timeout(...args).unref();
   const requests = [];
   globalThis.fetch = async input => { requests.push(input); return new Response('{}'); };
-  const { initializeTransport } = await import('../../crates/revaro-web/static/transport-client.js');
+  const { initializeTransport } = await import('../../crates/theca-web/static/transport-client.js');
   const start = performance.now();
   await initializeTransport();
   assert.ok(performance.now() - start < 100, 'mount only waits for synchronous setup');

@@ -25,7 +25,7 @@ ROOT = "00000000-0000-0000-0000-000000000000"
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default="target/debug/revaro")
+    parser.add_argument("--binary", default="target/debug/theca")
     parser.add_argument("--files", type=int, default=100_000)
     parser.add_argument("--requests", type=int, default=1000)
     parser.add_argument("--workers", type=int, default=16)
@@ -33,9 +33,9 @@ def main():
                         help="latency acceptance limit for each mixed request path")
     parser.add_argument("--overload-workers", type=int, default=192,
                         help="simultaneous requests used to check bounded rejection and recovery; 0 disables")
-    parser.add_argument("--output", default="/tmp/revaro-resilience-load.json")
+    parser.add_argument("--output", default="/tmp/theca-resilience-load.json")
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="revaro-load-") as directory:
+    with tempfile.TemporaryDirectory(prefix="theca-load-") as directory:
         directory = Path(directory)
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -87,7 +87,7 @@ def main():
                    "binary_sha256": hashlib.sha256(Path(args.binary).read_bytes()).hexdigest()}
         try:
             start(); stop()
-            db = sqlite3.connect(directory/"data/revaro.db")
+            db = sqlite3.connect(directory/"data/theca.db")
             db.execute("PRAGMA foreign_keys=ON")
             folders = [str(uuid.uuid4()) for _ in range(100)]
             stamp = "2026-10-09T00:00:00Z"
@@ -185,7 +185,7 @@ def main():
             stop(crash=True);start()
             _, downloaded, _=request(f'/api/files/{file["id"]}/download')
             results["completed_upload_survives_restart"]=hashlib.sha256(downloaded).digest()==hashlib.sha256(payload).digest()
-            db=sqlite3.connect(directory/"data/revaro.db")
+            db=sqlite3.connect(directory/"data/theca.db")
             results["integrity_check"]=db.execute("PRAGMA integrity_check").fetchone()[0]
             results["foreign_key_violations"]=db.execute("PRAGMA foreign_key_check").fetchall()
             db.close()
@@ -229,7 +229,7 @@ def main():
                                      capture_output=True, text=True, timeout=120)
             results["corrupt_backup_rejected"] = corrupt.returncode != 0 and "checksum mismatch" in corrupt.stderr + corrupt.stdout
             assert results["corrupt_backup_rejected"]
-            assert not (rejected / "data/revaro.db").exists() and not (rejected / "objects").exists()
+            assert not (rejected / "data/theca.db").exists() and not (rejected / "objects").exists()
             # This now includes both server processes and the offline CLI.
             results["peak_process_rss_kib"]=resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
             results["logical_cpus"]=os.cpu_count()

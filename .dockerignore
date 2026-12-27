@@ -18,6 +18,5 @@ coverage.out
 .demo-shots/
 *.7z
 *.zip
-*.rvgame
 __pycache__/
 

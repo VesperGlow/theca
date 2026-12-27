@@ -1,0 +1,16 @@
+[package]
+name = "theca-media"
+description = "In-process media probing and thumbnail generation"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+theca-core.workspace = true
+ffmpeg-next.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "png", "webp"] }
+thiserror.workspace = true
+tokio-util.workspace = true

@@ -1,4 +1,4 @@
-**Revaro 当前代码审查 · 2026-10-04**
+**Theca 当前代码审查 · 2026-10-04**
 
 修复状态：本文列出的四个功能问题已修复。下文保留 `372795c` 的审查快照；修复实现与后续验证见文末。
 
@@ -8,7 +8,7 @@
 
 **1. P1：恢复历史版本后，传输中的旧保存请求仍能覆盖恢复结果。已用真实 TCP 复现。**
 
-位置：`crates/revaro-server/src/file_routes.rs:798`、`:814`、`:854`、`:860`；相关恢复实现：`crates/revaro-server/src/version_routes.rs:118`。
+位置：`crates/theca-server/src/file_routes.rs:798`、`:814`、`:854`、`:860`；相关恢复实现：`crates/theca-server/src/version_routes.rs:118`。
 
 保存接口先查询文件，然后等待 JSON 请求体。ETag 与这份事务外的旧文件快照比较；最终 UPDATE 仅检查 `object_key`，没有检查 ETag。历史恢复会重新引用旧对象，因此文件经历 A → B → 恢复 A 时，旧对象键重新匹配，但恢复生成的新 ETag 没有参与最终校验。
 
@@ -25,7 +25,7 @@
 
 **2. P2：全局音乐播放器从头播放，并覆盖已保存的续播位置。已用浏览器复现。**
 
-位置：`crates/revaro-web/src/components/music_player.rs:131`、`:139`、`:170`。原音频组件有读取进度的逻辑，见 `crates/revaro-web/src/components/audio.rs:527`。
+位置：`crates/theca-web/src/components/music_player.rs:131`、`:139`、`:170`。原音频组件有读取进度的逻辑，见 `crates/theca-web/src/components/audio.rs:527`。
 
 全局播放器会每隔约 5 秒保存进度，也会在暂停时保存，但切歌或打开歌曲时只清零位置并播放，没有调用 `fetch_media_progress`。这与“刷新后不恢复音乐队列”是两个不同的功能边界：即使用户主动重新选中同一首歌，已保存的单曲位置也不会恢复。
 
@@ -35,7 +35,7 @@
 
 **3. P2：首页“最近添加的视频”实际只显示最近打开过的视频。已用浏览器复现。**
 
-位置：`crates/revaro-web/src/components/content_shell.rs:976`、`:990`、`:1023`。
+位置：`crates/theca-web/src/components/content_shell.rs:976`、`:990`、`:1023`。
 
 首页只有图片库跳过 recent 查询，视频也会以“最近打开”的非空结果完全替换“最近添加”结果。
 
@@ -45,7 +45,7 @@
 
 **4. P2：最近阅读/播放排序忽略了比打开时间更新的进度时间。已用 API 复现。**
 
-位置：`crates/revaro-server/src/library_routes.rs:97`、`:106`。
+位置：`crates/theca-server/src/library_routes.rs:97`、`:106`。
 
 `last` 使用 COALESCE，优先选取 `library_state.last_opened`。它选的是第一个非空值，不能得到几个来源中最近的时间。文件有 last_opened 后，后续阅读或媒体进度更新不会影响最近列表排序或返回的 last_opened。
 
@@ -63,7 +63,7 @@
 
 **另一个需要基准验证的性能风险：书库列表在返回前同步索引全部待索引书籍。**
 
-位置：`crates/revaro-server/src/library_routes.rs:88`、`:161`、`:166`。
+位置：`crates/theca-server/src/library_routes.rs:88`、`:161`、`:166`。
 
 书籍查询或未指定 kind 的查询都会先执行 index_book_series；待处理查询没有数量限制，也不使用本次搜索、集合或分页范围，循环逐本读 EPUB 并解析系列信息。批量导入或首次升级后，即使只请求第一页或一个关键词，也要等全部待索引书籍处理完。首页先查询书籍，后面几个栏目也会等待这次响应。
 
@@ -74,7 +74,7 @@
 | 检查 | 结果 |
 |---|---|
 | `cargo xtask check` | 通过：格式、Clippy、工作区测试、WASM 类型检查 |
-| `cargo build -p revaro-server` | 通过 |
+| `cargo build -p theca-server` | 通过 |
 | `cargo xtask web-build --debug` | 通过 |
 | Chromium 完整套件 | 40/43 通过，耗时 9.9 分钟；三项分页/数据隔离超时 |
 | 媒体和阅读用例独立运行 | 5/5 通过 |

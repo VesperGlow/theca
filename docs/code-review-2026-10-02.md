@@ -1,20 +1,20 @@
-**Revaro 全项目扫描报告 · 2026-10-02**
+**Theca 全项目扫描报告 · 2026-10-02**
 
 这是修改前的扫描快照。后续修复与功能交付见 [实施记录](implementation-2026-10-02.md)。
 
 本次检查覆盖五个业务 crate、xtask、三份 SQL migration、部署配置、项目文档和现有 E2E。通过入口、路由、共享模型、前端组件及关键实现核对功能，并在独立临时数据目录启动服务验证问题。本次只新增这份报告，没有修改业务代码。
 
-总体判断：Revaro 已具备完整的单管理员自托管文件管理闭环。它的主要特点是本地对象存储、共享 Rust 数据契约、原文件媒体播放，以及服务端清洗内容、客户端分页的阅读器。存储一致性、输入限制和任务生命周期已有较多实现与测试；下一阶段应优先修复下面的三个已复现问题，再完善大目录性能、浏览器回归测试和恢复能力。
+总体判断：Theca 已具备完整的单管理员自托管文件管理闭环。它的主要特点是本地对象存储、共享 Rust 数据契约、原文件媒体播放，以及服务端清洗内容、客户端分页的阅读器。存储一致性、输入限制和任务生命周期已有较多实现与测试；下一阶段应优先修复下面的三个已复现问题，再完善大目录性能、浏览器回归测试和恢复能力。
 
 **架构与职责**
 
 | 模块 | 当前职责 |
 |---|---|
-| `revaro-core` | 前后端共享 API DTO、文件/任务/进度模型、文件分类、输入校验、对象键、大小限制、时间和哈希工具 |
-| `revaro-server` | Axum HTTP 服务；账户、SQLite、上传、下载、分享、回收站、文本编辑、阅读接口、缓存和后台维护 |
-| `revaro-web` | Leptos CSR/WASM 前端；登录、文件浏览、上传队列、任务中心、编辑器、图片查看、音视频播放器、阅读器及账户设置 |
-| `revaro-reader` | EPUB/TXT 解析、编码处理、目录解析、内容清洗、图片资产、稳定阅读锚点和 reading flow 构建 |
-| `revaro-media` | 进程内 FFmpeg 媒体探测、视频帧/音频内嵌封面、图片缩略图 |
+| `theca-core` | 前后端共享 API DTO、文件/任务/进度模型、文件分类、输入校验、对象键、大小限制、时间和哈希工具 |
+| `theca-server` | Axum HTTP 服务；账户、SQLite、上传、下载、分享、回收站、文本编辑、阅读接口、缓存和后台维护 |
+| `theca-web` | Leptos CSR/WASM 前端；登录、文件浏览、上传队列、任务中心、编辑器、图片查看、音视频播放器、阅读器及账户设置 |
+| `theca-reader` | EPUB/TXT 解析、编码处理、目录解析、内容清洗、图片资产、稳定阅读锚点和 reading flow 构建 |
+| `theca-media` | 进程内 FFmpeg 媒体探测、视频帧/音频内嵌封面、图片缩略图 |
 | `xtask` | fmt、Clippy、Rust 测试、WASM 检查、前端产物及 release 服务端构建 |
 
 持久数据分为 `/data`（SQLite 和账户配置）、`/objects`（原文件、分片、缩略图及阅读派生对象）和 `/caches`（可重建工作缓存）。文件夹结构由数据库表示，原文件以 UUID blob 存储。文件副本共享同一个 blob，编辑文档则写入新 blob 后切换元数据引用。
@@ -61,13 +61,13 @@
 
 1. **P1：初始管理员密码输出到日志，凭据文件没有生成。**
 
-   代码位置：`crates/revaro-server/src/main.rs:72`，文档：`README.md:15`。README 说随机密码写入 `/data/initial-admin-credentials`，权限 0600；主程序实际把密码作为 tracing 字段输出，仓库没有创建该文件的代码。独立空数据库启动的结果是 `credential_file_exists=False`、`password_written_to_log=True`。这既扩大了密码在容器日志/日志收集系统中的暴露范围，也使文档中的首次登录步骤失效。
+   代码位置：`crates/theca-server/src/main.rs:72`，文档：`README.md:15`。README 说随机密码写入 `/data/initial-admin-credentials`，权限 0600；主程序实际把密码作为 tracing 字段输出，仓库没有创建该文件的代码。独立空数据库启动的结果是 `credential_file_exists=False`、`password_written_to_log=True`。这既扩大了密码在容器日志/日志收集系统中的暴露范围，也使文档中的首次登录步骤失效。
 
    建议完成 0600 凭据文件交付，日志只报告路径；处理凭据文件写入失败及初始化中断后的恢复，并为真实启动流程补测试。仅修改 README 无法解决日志明文密码的问题。
 
 2. **P1：EPUB 副本的书内图片地址绑定原文件 ID。**
 
-   代码位置：`crates/revaro-server/src/reader_routes.rs:85`、`:130`、`:533`，以及 `crates/revaro-server/src/file_routes.rs:2290`。复制共享 object key，解析书籍和持久 flow 也按 object key 共享；但是解析过程中已经将图片地址写成 `/api/files/{首次打开文件ID}/book/assets/...`。
+   代码位置：`crates/theca-server/src/reader_routes.rs:85`、`:130`、`:533`，以及 `crates/theca-server/src/file_routes.rs:2290`。复制共享 object key，解析书籍和持久 flow 也按 object key 共享；但是解析过程中已经将图片地址写成 `/api/files/{首次打开文件ID}/book/assets/...`。
 
    复现：上传含图 EPUB → 打开原书生成 flow → 复制 → 打开副本 → 将原书移入回收站并永久删除。副本 chunk 返回 200，chunk 内仍是原书的图片地址，该地址返回 404；换成副本自己的 assets 地址则返回 200。原文件仅软删除时仍可读取，所以永久删除才使这个问题明显出现。
 
@@ -75,7 +75,7 @@
 
 3. **P1：公开分享并发许可没有覆盖响应体传输。**
 
-   代码位置：`crates/revaro-server/src/file_routes.rs:2033`、`:2133`。代码将许可放入 response extensions，希望下载结束才释放；真实 HTTP 栈在发送响应头阶段处理并丢弃这些 extensions，响应体仍继续发送，许可已经释放。
+   代码位置：`crates/theca-server/src/file_routes.rs:2033`、`:2133`。代码将许可放入 response extensions，希望下载结束才释放；真实 HTTP 栈在发送响应头阶段处理并丢弃这些 extensions，响应体仍继续发送，许可已经释放。
 
    复现：在独立测试对象卷创建 128 MiB 文件，用 12 个 HTTP 连接顺序取得响应头并保持响应体不消费。12 个请求全部返回 200，超过配置在代码中的 8 个活动传输上限。这个问题不会被仅检查 Router 返回对象的测试发现。
 
@@ -83,7 +83,7 @@
 
 4. **P2：刷新后任务中心“重试”可能只改变状态，没有恢复传输。**
 
-   代码位置：`crates/revaro-web/src/components/tasks.rs:256`、`crates/revaro-server/src/file_routes.rs:1106`。本地 UploadController 找不到文件任务时，前端回退调用服务端重试接口；该接口把 failed 改成 retrying/queued 并返回 202，没有上传文件读取与传输执行器。
+   代码位置：`crates/theca-web/src/components/tasks.rs:256`、`crates/theca-server/src/file_routes.rs:1106`。本地 UploadController 找不到文件任务时，前端回退调用服务端重试接口；该接口把 failed 改成 retrying/queued 并返回 202，没有上传文件读取与传输执行器。
 
    独立测试将未完成上传的任务置为 failed 后调用重试，得到 202 和 `('retrying','queued')`。结合实现可确认：没有浏览器 File 句柄时，这个状态更新本身不会重新上传文件。
 
@@ -91,7 +91,7 @@
 
 5. **P2：负数保留时间被静默转换为 0。**
 
-   代码位置：`crates/revaro-server/src/config.rs` 的 `parse_duration`、`from_lookup` 和 `accepts_negative_trash_and_gc_values_when_the_duration_parses` 测试。`TRASH_RETENTION=-1h` 被接受并变为 0，回收站维护对 0 的处理是关闭自动清理；`GC_INTERVAL` 也会发生类似情况。FLOW_CACHE_TTL 的负数校验另外依赖未 trim 原值的前缀检查，语义不统一。
+   代码位置：`crates/theca-server/src/config.rs` 的 `parse_duration`、`from_lookup` 和 `accepts_negative_trash_and_gc_values_when_the_duration_parses` 测试。`TRASH_RETENTION=-1h` 被接受并变为 0，回收站维护对 0 的处理是关闭自动清理；`GC_INTERVAL` 也会发生类似情况。FLOW_CACHE_TTL 的负数校验另外依赖未 trim 原值的前缀检查，语义不统一。
 
    建议统一拒绝负数，仅明确允许的配置接受显式 0；同样统一 URL 解析及空白处理。这个问题当前会意外关闭清理，而不是立即清空回收站。
 

@@ -26,7 +26,7 @@ test('cold startup paints the loader and streams WASM while transport initialize
   })
   try {
     await page.goto('/', { waitUntil: 'commit' })
-    await expect(page.getByRole('status')).toHaveText('正在加载 Revaro…')
+    await expect(page.getByRole('status')).toHaveText('正在加载 Theca…')
     await expect.poll(() => page.evaluate(() => (window as any).startupProbe.workerRequested)).toBe(true)
     await expect.poll(() => page.evaluate(() => (window as any).startupProbe.streamingFinished)).toBe(true)
     await expect(page.getByLabel('用户名')).toBeVisible()

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 // Faults target the shared recovery engine: immutable bytes run in the worker,
 // mutable API requests run in their document with this recursion guard.
 export function isTransportRequest(request: Request) {
-  return Boolean(request.serviceWorker()) || Boolean(request.headers()['x-revaro-managed'])
+  return Boolean(request.serviceWorker()) || Boolean(request.headers()['x-theca-managed'])
 }
 
 // Fixtures that assert no player must clear the account-wide session too.
@@ -132,7 +132,7 @@ export async function clickSelectionAction(page: Page, name: string) {
 export async function login(page: Page) {
   await page.goto('/')
   await page.getByLabel('用户名').fill(process.env.E2E_USERNAME || 'admin')
-  await page.getByLabel('密码').fill(process.env.E2E_PASSWORD || 'revaro-e2e-password')
+  await page.getByLabel('密码').fill(process.env.E2E_PASSWORD || 'theca-e2e-password')
   await page.getByRole('button', { name: '进入我的内容库' }).click()
   if ((page.viewportSize()?.width || 1280) <= 850) {
     await page.getByRole('navigation', { name: '移动端导航', exact: true }).getByRole('link', { name: '文件', exact: true }).click()
@@ -199,7 +199,7 @@ export async function navigate(page: Page, name: string, preserveScroll = false)
   }
   const mobile = (page.viewportSize()?.width || 1280) <= 850
   const nav = page.getByRole('navigation', { name: mobile ? '移动端导航' : '主导航', exact: true })
-  if (['书籍', '音乐', '图片', '视频', 'Galgame'].includes(name)) {
+  if (['书籍', '音乐', '图片', '视频'].includes(name)) {
     const trigger = nav.getByLabel('内容库', { exact: true })
     // Native details.open changes before the asynchronous toggle/ARIA update.
     // Reading stale ARIA here can close an open menu or click a hidden link.

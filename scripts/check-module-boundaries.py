@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small source-level guard for Revaro's feature boundaries (no Rust parser dependency).
+"""Small source-level guard for Theca's feature boundaries (no Rust parser dependency).
 
 Rust privacy remains authoritative for individual symbols. This guard checks
 the feature dependency DAG, following shared services/UI composition, and
@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = {"files", "images", "music", "videos", "books", "luneri"}
+FEATURES = {"files", "images", "music", "videos", "books"}
 
 
 def use_paths(tree, prefix=()):
@@ -74,9 +74,9 @@ def feature_graph(graph):
 def audit(crate):
     source_root = ROOT / "crates" / crate / "src"
     graph, errors = {}, []
-    allowed = {"books": {"files"}, "luneri": {"files"}, "music": {"files"}}
-    if crate == "revaro-web":
-        allowed = {"files": {"books", "images", "luneri"}}
+    allowed = {"books": {"files"}, "music": {"files"}}
+    if crate == "theca-web":
+        allowed = {"files": {"books", "images"}}
     for file in sorted(source_root.rglob("*.rs")):
         relative = file.relative_to(source_root)
         owner = node(relative)
@@ -93,7 +93,7 @@ def audit(crate):
                     errors.append(f"{relative}: forbidden feature edge {owner} -> {target}")
                 # Only the named files service is an intentional public
                 # sub-namespace. All other cross-feature calls use the facade.
-                if len(path) > 4 and not (crate == "revaro-server" and path[2:4] == ("files", "service")):
+                if len(path) > 4 and not (crate == "theca-server" and path[2:4] == ("files", "service")):
                     errors.append(f"{relative}: bypasses feature facade: {'::'.join(path)}")
             if owner in FEATURES and path[1:3] == ("components", "content_shell"):
                 errors.append(f"{relative}: feature imports application composition")
@@ -104,7 +104,7 @@ def audit(crate):
     # topbar imports the upload controller supplied by files). Such a path back
     # to the same feature is not a cycle between business modules. Follow shared
     # composition to the next feature and audit that projected graph instead.
-    if crate == "revaro-web":
+    if crate == "theca-web":
         graph = feature_graph(graph)
 
     def visit(current, chain):
@@ -134,5 +134,5 @@ if __name__ == "__main__":
     ]
     assert feature_graph({"files": {"components:preview"}, "components:preview": {"images"},
                           "images": {"components:dialog"}, "components:dialog": {"files"}})["images"] == {"files"}
-    for crate_name in ("revaro-server", "revaro-web"):
+    for crate_name in ("theca-server", "theca-web"):
         audit(crate_name)

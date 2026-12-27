@@ -9,11 +9,11 @@ test('worker forwards document-managed writes once with the body and keepalive i
     calls.push({ method: request.method, keepalive: request.keepalive, body: await request.text() });
     return new Response('original response', { status: 409 });
   };
-  await import('../../crates/revaro-web/static/transport-sw.js');
+  await import('../../crates/theca-web/static/transport-sw.js');
   let forwarded;
   handlers.get('fetch')({
     request: new Request(new URL('/api/files/track/media/progress', location), {
-      method: 'PUT', body: '{"position":42}', keepalive: true, headers: { 'x-revaro-managed': 'document' },
+      method: 'PUT', body: '{"position":42}', keepalive: true, headers: { 'x-theca-managed': 'document' },
     }),
     respondWith: response => { forwarded = response; },
   });
@@ -24,7 +24,7 @@ test('worker forwards document-managed writes once with the body and keepalive i
   assert.deepEqual(calls, [{ method: 'PUT', keepalive: true, body: '{"position":42}' }]);
   handlers.get('fetch')({
     request: new Request(new URL('/api/uploads/upload/data', location), {
-      method: 'PUT', body: 'upload', headers: { 'x-revaro-managed': '1' },
+      method: 'PUT', body: 'upload', headers: { 'x-theca-managed': '1' },
     }),
     respondWith: () => { throw new Error('XHR upload progress must retain its native network path'); },
   });

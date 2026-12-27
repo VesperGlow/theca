@@ -3,7 +3,7 @@ const { chromium, expect } = require('../e2e/node_modules/@playwright/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const origin = process.env.E2E_BASE_URL || 'http://127.0.0.1:18080';
-const output = process.env.SOAK_OUTPUT || '/tmp/revaro-browser-soak.json';
+const output = process.env.SOAK_OUTPUT || '/tmp/theca-browser-soak.json';
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH || undefined });
   const context = await browser.newContext();
@@ -24,7 +24,7 @@ const output = process.env.SOAK_OUTPUT || '/tmp/revaro-browser-soak.json';
     });
     const headers = { origin };
     const login = await context.request.post(`${origin}/api/auth/login`, { headers, data: {
-      username: process.env.E2E_USERNAME || 'admin', password: process.env.E2E_PASSWORD || 'revaro-e2e-password',
+      username: process.env.E2E_USERNAME || 'admin', password: process.env.E2E_PASSWORD || 'theca-e2e-password',
     } });
     assert.equal(login.status(), 200);
     const created = await context.request.post(`${origin}/api/directories`, { headers, data: {
@@ -79,7 +79,7 @@ const output = process.env.SOAK_OUTPUT || '/tmp/revaro-browser-soak.json';
     assert.ok(end.wasm_bytes - middle.wasm_bytes < 16 * 1024 * 1024, 'WASM memory keeps growing');
     assert.ok(end.dom_nodes - middle.dom_nodes <= 50, 'detached DOM nodes accumulate');
   } catch (error) {
-    await page.screenshot({ path: '/tmp/revaro-browser-soak-failure.png' }).catch(() => {});
+    await page.screenshot({ path: '/tmp/theca-browser-soak-failure.png' }).catch(() => {});
     console.log(await page.evaluate(() => [...document.querySelectorAll('.document-editor,textarea,.editor-draft-recovery')].map(el => ({ tag: el.tagName, rect: el.getBoundingClientRect().toJSON(), readonly: el.readOnly, text: el.tagName === 'TEXTAREA' ? el.value.slice(0,60) : el.textContent.slice(0,100) }))));
     throw error;
   } finally {

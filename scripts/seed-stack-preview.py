@@ -62,7 +62,7 @@ def main():
 
     preview.request("/api/auth/login", "POST", {
         "username": os.environ.get("PREVIEW_USERNAME", "admin"),
-        "password": os.environ.get("PREVIEW_PASSWORD", "revaro-preview-2026"),
+        "password": os.environ.get("PREVIEW_PASSWORD", "theca-preview-2026"),
         "second_factor": "",
     })
     collections = preview.request("/api/library/collections")

@@ -45,7 +45,7 @@ test('lost creation and completion responses reuse one session and do not retran
   expect(status.status).toBe('completed')
   const file = await (await page.request.get(`/api/files/${status.file_id}`)).json()
   expect(file.file.content_hash).toBe(createHash('sha256').update(payload).digest('hex'))
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('revaro.uploads.v1') || '[]'))).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('theca.uploads.v1') || '[]'))).toEqual([])
 })
 
 test('multipart retry uses server acknowledgements and only sends the missing part', async ({ page }) => {
@@ -166,7 +166,7 @@ test('uploads appear automatically in a bounded scrolling overlay and disappear 
   releaseAll = true
   for (const release of waiting.values()) release()
   await expect(overlay(page)).toHaveCount(0)
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('revaro.uploads.v1') || '[]'))).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('theca.uploads.v1') || '[]'))).toEqual([])
   await page.reload()
   await expect(overlay(page)).toHaveCount(0)
   expect(obsoleteRequests).toEqual([])
@@ -223,7 +223,7 @@ test('failed uploads remain with retry, processing progress and cancellation reu
   release()
   await page.reload()
   await expect(overlay(page)).toHaveCount(0)
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('revaro.uploads.v1') || '[]'))).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('theca.uploads.v1') || '[]'))).toEqual([])
 })
 
 test('failed rows stay only in the current browser session and refresh does not reopen an upload history', async ({ page }) => {

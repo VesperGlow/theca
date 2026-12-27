@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { blobHash, policy } from '../../crates/revaro-web/static/transport-core.js';
+import { blobHash, policy } from '../../crates/theca-web/static/transport-core.js';
 
 test('hashing admits bytes before allocating, cancels queued work and permits oversized parts alone', async context => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'crypto'), budget = policy.hashBytes;

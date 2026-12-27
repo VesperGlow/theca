@@ -11,7 +11,7 @@ test.afterEach(async () => {
   recoveryCleanup = undefined
   const cleanup = await request.newContext({ baseURL: origin })
   try {
-    const password = process.env.E2E_PASSWORD || 'revaro-e2e-password'
+    const password = process.env.E2E_PASSWORD || 'theca-e2e-password'
     const login = await cleanup.post('/api/auth/login', { headers: { Origin: origin }, data: { username: process.env.E2E_USERNAME || 'admin', password, second_factor: codes[1] } })
     expect(login.ok(), await login.text()).toBeTruthy()
     const disabled = await cleanup.delete('/api/auth/totp', { headers: { Origin: origin }, data: { current_password: password, code: codes[2] } })
@@ -347,7 +347,7 @@ test('directory actions offer recursive copy and a downloadable ZIP', async ({ p
   const downloadPromise = page.waitForEvent('download')
   await page.locator('.selection-toolbar').getByRole('button', { name: /^下载/ }).click()
   const download = await downloadPromise
-  expect(download.suggestedFilename()).toBe('revaro-download.zip')
+  expect(download.suggestedFilename()).toBe('theca-download.zip')
   expect(await download.failure()).toBeNull()
 })
 
@@ -361,7 +361,7 @@ test('refreshing an unfinished multipart upload lets the user reselect and resum
   expect(firstPart.status()).toBe(204)
   await page.request.put(`/api/uploads/${upload.upload_id}/parts/1`, { headers: { Origin: origin }, data: { etag: firstPart.headers().etag, size: upload.part_size } })
   // Only unfinished session metadata is persisted; reselection resumes existing parts.
-  await page.evaluate(({ uploadId, name, size, parentId }) => localStorage.setItem('revaro.uploads.v1', JSON.stringify([{ uploadId, parentId, name, size, lastModified: 1700000000000 }])), { uploadId: upload.upload_id, name, size, parentId: root })
+  await page.evaluate(({ uploadId, name, size, parentId }) => localStorage.setItem('theca.uploads.v1', JSON.stringify([{ uploadId, parentId, name, size, lastModified: 1700000000000 }])), { uploadId: upload.upload_id, name, size, parentId: root })
   await page.reload()
   await expect(page.getByLabel('选择文件上传', { exact: true })).toHaveCount(1)
   await page.evaluate(({ name, size }) => {
@@ -375,7 +375,7 @@ test('refreshing an unfinished multipart upload lets the user reselect and resum
   const file = await page.request.get(`/api/files/${upload.file_id}/download`)
   expect(Buffer.compare(await file.body(), bytes)).toBe(0)
   await expect(page.getByRole('region', { name: '上传进度', exact: true })).toHaveCount(0)
-  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('revaro.uploads.v1') || '[]'))).toEqual([])
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('theca.uploads.v1') || '[]'))).toEqual([])
 })
 
 test('trash items can be restored and permanently removed from the browser', async ({ page }) => {
@@ -412,7 +412,7 @@ test('browser login accepts a one-time TOTP recovery code and logout clears read
   test.setTimeout(90000)
   const { createHmac } = await import('node:crypto')
   await login(page)
-  const password = process.env.E2E_PASSWORD || 'revaro-e2e-password'
+  const password = process.env.E2E_PASSWORD || 'theca-e2e-password'
   const setup = await post(page, '/api/auth/totp/setup', { current_password: password })
   let bits = ''
   for (const char of setup.secret.toUpperCase().replace(/=+$/, '')) bits += 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char).toString(2).padStart(5, '0')
@@ -438,13 +438,13 @@ test('browser login accepts a one-time TOTP recovery code and logout clears read
     const status = await (await page.request.get('/api/auth/totp')).json()
     expect(status.recovery_codes).toBe(enabled.recovery_codes.length - 1)
     await page.evaluate(async () => {
-      localStorage.setItem('revaro-reader-manifest:test', '{}')
-      const cache = await caches.open('revaro-reader-flow-v2')
+      localStorage.setItem('theca-reader-manifest:test', '{}')
+      const cache = await caches.open('theca-reader-flow-v2')
       await cache.put('/api/files/test/book/flow/chunks/0', new Response('private test data'))
     })
     await page.getByRole('button', { name: '打开账户设置', exact: true }).click()
     await page.getByRole('button', { name: '退出登录', exact: true }).click()
     await expect(page.getByLabel('用户名')).toBeVisible()
-    await expect.poll(() => page.evaluate(async () => ({ manifest: localStorage.getItem('revaro-reader-manifest:test'), cache: (await caches.keys()).includes('revaro-reader-flow-v2') }))).toEqual({ manifest: null, cache: false })
+    await expect.poll(() => page.evaluate(async () => ({ manifest: localStorage.getItem('theca-reader-manifest:test'), cache: (await caches.keys()).includes('theca-reader-flow-v2') }))).toEqual({ manifest: null, cache: false })
   }
 })

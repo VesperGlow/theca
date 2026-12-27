@@ -87,7 +87,7 @@ test('batch shelf mutation publishes fresh cached listings and keeps invalid bat
   const path = `/api/library/items?kind=book&collection=${shelf.id}`
   try {
     expect((await (await page.request.get(path)).json()).total).toBe(1)
-    expect((await page.request.get(path)).headers()['x-revaro-cache']).toBe('hit')
+    expect((await page.request.get(path)).headers()['x-theca-cache']).toBe('hit')
     const invalid = await page.request.put(`/api/library/collections/${shelf.id}/items`, { headers, data: { file_ids: [file.id, 'missing'] } })
     expect(invalid.status()).toBe(400)
     expect((await (await page.request.get(path)).json()).total).toBe(1)

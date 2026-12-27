@@ -4,7 +4,7 @@ import { login, navigate, uploadFixture as upload } from './helpers'
 
 const root = '00000000-0000-0000-0000-000000000000'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
-const flacWithCover = readFileSync(new URL('../../crates/revaro-media/tests/fixtures/preview-cover.flac', import.meta.url))
+const flacWithCover = readFileSync(new URL('../../crates/theca-media/tests/fixtures/preview-cover.flac', import.meta.url))
 
 function wav() {
   const data = Buffer.alloc(44 + 16000)

@@ -1,5 +1,5 @@
 .env
-/revaro
+/theca
 /data/
 *.db
 *.db-shm

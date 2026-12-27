@@ -232,7 +232,7 @@ test('full audio timeline waits for native metadata before accepting a seek', as
 
 test('automatic next track starts at zero even with a local resume position', async ({ page }) => {
   await fixture(page, async ([first, second]) => {
-    await page.evaluate(id => localStorage.setItem(`revaro-audio-position:${id}`, '12'), second.id)
+    await page.evaluate(id => localStorage.setItem(`theca-audio-position:${id}`, '12'), second.id)
     await page.getByRole('button', { name: `打开 ${first.name}`, exact: true }).click()
     await openMusicPlayer(page)
     await expect(page.getByRole('button', { name: '暂停音乐', exact: true })).toBeVisible()
@@ -283,7 +283,7 @@ test('standalone audio keeps a manual seek when its delayed history arrives', as
       await expect.poll(() => audio.evaluate((element: HTMLAudioElement) => element.currentTime)).toBeCloseTo(27, 1)
       await seek(input, 0)
       await page.locator('.preview-close').click()
-      expect(await page.evaluate(id => localStorage.getItem(`revaro-audio-position:${id}`), file.id)).toBe('0')
+      expect(await page.evaluate(id => localStorage.getItem(`theca-audio-position:${id}`), file.id)).toBe('0')
     } finally {
       release()
       await page.context().unrouteAll({ behavior: 'wait' })
@@ -347,7 +347,7 @@ test('late video resume cannot override a manual seek and zero is saved on close
       await seek(input, 0)
       await page.getByRole('button', { name: '退出播放', exact: true }).click()
       await expect.poll(async () => (await (await page.request.get(`/api/files/${file.id}/media/progress`)).json()).position).toBe(0)
-      await expect.poll(() => page.evaluate(id => localStorage.getItem(`revaro-video-position:${id}`), file.id)).toBe('0')
+      await expect.poll(() => page.evaluate(id => localStorage.getItem(`theca-video-position:${id}`), file.id)).toBe('0')
     } finally {
       release()
       await page.context().unrouteAll({ behavior: 'wait' })

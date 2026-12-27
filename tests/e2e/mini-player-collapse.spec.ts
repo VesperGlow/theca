@@ -286,7 +286,7 @@ for (const width of [1600, 1024, 900, 850, 390, 320]) {
         await expect(audio).not.toHaveAttribute('src')
         await expect(audio).toHaveJSProperty('currentTime', 0)
         await expect(page.locator('audio[aria-hidden="true"]')).not.toHaveAttribute('src')
-        expect(await page.evaluate(key => localStorage.getItem(key), `revaro-listening:${process.env.E2E_USERNAME || 'admin'}`)).toBe('')
+        expect(await page.evaluate(key => localStorage.getItem(key), `theca-listening:${process.env.E2E_USERNAME || 'admin'}`)).toBe('')
         await expect(page.locator('audio')).toHaveCount(audioCount)
         await page.reload()
         await expect(page.locator('.music-orb, .music-dock')).toHaveCount(0)

@@ -1,0 +1,117 @@
+//! Typed books API client; session, transport and errors are shared.
+use super::*;
+
+/// Fetch the parsed title and table of contents for a book.
+pub async fn fetch_book(id: &str) -> Result<BookInfo, RequestError> {
+    get_json(&format!("/api/files/{id}/book")).await
+}
+
+/// Fetch the durable reading anchor, if one exists.
+pub async fn fetch_book_progress(id: &str) -> Result<BookProgress, RequestError> {
+    get_json(&format!("/api/files/{id}/book/progress")).await
+}
+
+/// Save a durable reading anchor.
+pub async fn save_book_progress(
+    id: &str,
+    progress: &SaveProgressRequest,
+) -> Result<(), RequestError> {
+    put_empty(&format!("/api/files/{id}/book/progress"), progress).await
+}
+
+/// Fetch the no-cache flow manifest used to lay out the book.
+pub async fn fetch_book_flow(id: &str) -> Result<FlowManifest, RequestError> {
+    get_json_with_timeout(
+        &format!("/api/files/{id}/book/flow"),
+        READER_FLOW_TIMEOUT_MS,
+    )
+    .await
+}
+
+/// Fetch one sanitized flow chunk as HTML.
+pub async fn fetch_book_chunk(id: &str, index: i32) -> Result<String, RequestError> {
+    // The shared transport intercepts this request, including body stalls.
+    let response = Request::get(&format!("/api/files/{id}/book/flow/chunks/{index}"))
+        .credentials(RequestCredentials::SameOrigin)
+        .send()
+        .await
+        .map_err(|error| request_transport(error.to_string()))?;
+    if response.ok() {
+        return response
+            .text()
+            .await
+            .map_err(|error| request_transport(error.to_string()));
+    }
+    Err(decode_request_error(response).await)
+}
+
+pub fn save_book_progress_keepalive(id: &str, progress: &SaveProgressRequest) {
+    save_json_keepalive(&format!("/api/files/{id}/book/progress"), progress);
+}
+
+pub async fn fetch_stacks() -> Result<Vec<theca_core::stacks::Stack>, RequestError> {
+    get_json("/api/library/stacks").await
+}
+
+pub async fn fetch_stack_suggestions()
+-> Result<(Vec<theca_core::stacks::StackSuggestion>, bool), RequestError> {
+    let response = api_request(Request::get("/api/library/stack-suggestions"))
+        .send()
+        .await
+        .map_err(|error| request_transport(error.to_string()))?;
+    if !response.ok() {
+        return Err(decode_request_error(response).await);
+    }
+    let pending = response.headers().get("x-theca-index-pending").as_deref() == Some("1");
+    let list = response
+        .json()
+        .await
+        .map_err(|error| request_transport(error.to_string()))?;
+    Ok((list, pending))
+}
+
+pub async fn create_stack(
+    name: &str,
+    file_ids: Vec<String>,
+) -> Result<theca_core::stacks::Stack, RequestError> {
+    post_json(
+        "/api/library/stacks",
+        &theca_core::stacks::CreateStack {
+            name: name.to_owned(),
+            file_ids,
+        },
+    )
+    .await
+}
+
+pub async fn rename_stack(id: &str, name: &str) -> Result<(), RequestError> {
+    patch_empty(
+        &format!("/api/library/stacks/{id}"),
+        &theca_core::stacks::RenameStack {
+            name: name.to_owned(),
+        },
+    )
+    .await
+}
+
+pub async fn stack_members(id: &str, file_ids: Vec<String>, add: bool) -> Result<(), RequestError> {
+    let path = format!("/api/library/stacks/{id}/items");
+    let members = &theca_core::stacks::StackMembers { file_ids };
+    if add {
+        post_empty(&path, members).await
+    } else {
+        delete_json_empty(&path, members).await
+    }
+}
+
+pub async fn reorder_stack(id: &str, file_ids: Vec<String>) -> Result<(), RequestError> {
+    put_empty(
+        &format!("/api/library/stacks/{id}/order"),
+        &theca_core::stacks::StackMembers { file_ids },
+    )
+    .await
+}
+
+pub async fn dissolve_stack(id: &str) -> Result<(), RequestError> {
+    delete_empty(&format!("/api/library/stacks/{id}")).await
+}

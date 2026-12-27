@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Build orchestration for the Revaro workspace"
+description = "Build orchestration for the Theca workspace"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

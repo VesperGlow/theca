@@ -68,8 +68,8 @@ cargo xtask web-check
 `tests/transport/peak-benchmark.mjs` 用共享 1 Mbps、80 ms 延迟、各在途流公平分配带宽的模型对比首段和混合负载；不模拟真实拥塞算法、丢包或浏览器解码。对比基线为 `ca09c35`，[本次模型结果](peak-transport-benchmark.json)：大文件首次交付从 12347 ms 降到 587 ms；12 个后台请求下的前台 2 KiB 读取从 6152 ms 降到 131 ms。此模型只证明调度和首段设计的效果，不能外推为真实晚高峰性能保证。可复现命令：
 
 ```sh
-git show ca09c35:crates/revaro-web/static/transport-core.js > /tmp/revaro-transport-before.mjs
-node tests/transport/peak-benchmark.mjs /tmp/revaro-transport-before.mjs
+git show ca09c35:crates/theca-web/static/transport-core.js > /tmp/theca-transport-before.mjs
+node tests/transport/peak-benchmark.mjs /tmp/theca-transport-before.mjs
 ```
 
 

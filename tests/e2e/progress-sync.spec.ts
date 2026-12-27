@@ -124,11 +124,11 @@ test('independent devices hand off progress, restore server history and preserve
       await expect.poll(() => position(page)).toBeCloseTo(65, 1)
       // The local queue session deliberately contains an obsolete position.
       await page.evaluate(id => {
-        const key = 'revaro-listening:admin'
+        const key = 'theca-listening:admin'
         const session = JSON.parse(localStorage.getItem(key)!)
         session.position = 12
         localStorage.setItem(key, JSON.stringify(session))
-        localStorage.setItem(`revaro-audio-position:${id}`, '12')
+        localStorage.setItem(`theca-audio-position:${id}`, '12')
       }, file.id)
       await page.reload()
       await expect.poll(() => position(page)).toBeCloseTo(65, 1)
@@ -152,7 +152,7 @@ test('failed progress writes survive reload and retry with their original causal
     await page.evaluate(() => localStorage.setItem('test-progress-failure', '1'))
     await seek(page, 45)
     await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
-      .filter(key => key.startsWith('revaro-media-outbox-v1:'))
+      .filter(key => key.startsWith('theca-media-outbox-v1:'))
       .map(key => JSON.parse(localStorage.getItem(key)!).request.position))).toContain(45)
     expect((await saved(page, file.id)).position).toBe(20)
     await page.reload()
@@ -163,7 +163,7 @@ test('failed progress writes survive reload and retry with their original causal
     })
     await expect.poll(async () => (await saved(page, file.id)).position).toBe(45)
     await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
-      .filter(key => key.startsWith('revaro-media-outbox-v1:')).length)).toBe(0)
+      .filter(key => key.startsWith('theca-media-outbox-v1:')).length)).toBe(0)
   })
 })
 
@@ -189,7 +189,7 @@ test('a disconnected old device cannot overwrite progress after another device t
       })
       await expect.poll(() => position(page)).toBeCloseTo(65, 1)
       await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
-        .filter(key => key.startsWith('revaro-media-outbox-v1:')).length)).toBe(0)
+        .filter(key => key.startsWith('theca-media-outbox-v1:')).length)).toBe(0)
       expect(await saved(page, file.id)).toEqual(remote)
     } finally { await second.close() }
   })
@@ -248,7 +248,7 @@ test('a committed write with a lost acknowledgment retries without changing its 
     const previous = await saved(page, file.id)
     await page.evaluate(({ file, previous }) => {
       localStorage.setItem('test-lost-ack', '1')
-      localStorage.setItem('revaro-media-outbox-v1:admin:lost-ack-writer', JSON.stringify({
+      localStorage.setItem('theca-media-outbox-v1:admin:lost-ack-writer', JSON.stringify({
         file: file.id, request: { position: 47, duration: 90, completed: false,
           sync: { writer: 'lost-ack-writer', sequence: 1, base_revision: previous.revision } },
       }))
@@ -257,7 +257,7 @@ test('a committed write with a lost acknowledgment retries without changing its 
     await expect.poll(() => page.evaluate(() => localStorage.getItem('test-committed-ack'))).not.toBe(null)
     const committed = await page.evaluate(() => JSON.parse(localStorage.getItem('test-committed-ack')!))
     await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
-      .filter(key => key.startsWith('revaro-media-outbox-v1:')).length)).toBe(0)
+      .filter(key => key.startsWith('theca-media-outbox-v1:')).length)).toBe(0)
     expect(await saved(page, file.id)).toMatchObject({ position: 47, revision: committed.revision })
     await page.reload()
     await expect.poll(() => position(page)).toBeCloseTo(47, 1)

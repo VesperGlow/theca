@@ -34,7 +34,7 @@ test('8 GiB concurrent random seeks share ranges, recover a prefix and hit cache
       etag: '"large-original"', 'cache-control': 'private, no-cache',
     } });
   };
-  const core = await import('../../crates/revaro-web/static/transport-core.js');
+  const core = await import('../../crates/theca-web/static/transport-core.js');
   Object.assign(core.policy, { backoffMs: 1, maxBackoffMs: 2, headersMs: 1000, idleMs: 1000 });
   core.setPlaybackState({ key: 'foreground-player', playing: true, bufferSeconds: 1 });
   const read = async start => {

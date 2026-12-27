@@ -19,7 +19,7 @@ SQLite 迁移 016 增加集合成员的 file_id 索引，避免删除文件时�
 
 新增类别 files/metadata、files/directory、library/listing、library/collections、search/results 与已有 EPUB、封面、媒体、正文缓存共享同一个预算、压力回收和 LRU 策略。响应与元数据缓存有 120 秒 TTL；单响应最多 32MiB。失效由数据库写入版本决定，TTL 仅负责回收不再访问的旧版本。每个池连接在归还前检查 total_changes，所有通过应用连接进行的写入和触发器变更都会发布新版本，之后的请求不能命中旧版本。失败或回滚可以保守地失效，不会缓存错误响应。加载跨越新版本时不予缓存该结果。
 
-每次外部缓存命中前重新验证会话，注销、过期和撤销立即生效；HTTP 仍返回 no-store。可通过 x-revaro-cache 的 miss、hit、coalesced 查看入口响应状态。系统状态 API 继续公开各类别内存、命中和淘汰数据。
+每次外部缓存命中前重新验证会话，注销、过期和撤销立即生效；HTTP 仍返回 no-store。可通过 x-theca-cache 的 miss、hit、coalesced 查看入口响应状态。系统状态 API 继续公开各类别内存、命中和淘汰数据。
 
 启动后 10 秒预热小入口页，之后每 120 秒检查。目录/内容库只预读下一页，最多两个任务，不排无限后台队列；阅读入口只预热一本不超过 16MiB 的书，最多一个任务，并为交互解析保留余量。内存目标不足时跳过预热。没有嵌入封面的音频复用已有媒体探测的负结果，避免反复查找与解码。
 
@@ -53,9 +53,9 @@ SQLite 迁移 016 增加集合成员的 file_id 索引，避免删除文件时�
 复测命令：
 
 ```bash
-cargo build -p revaro-server
-python3 tests/performance/global_architecture.py --binary target/debug/revaro --batch --output /tmp/revaro-after.json
-python3 tests/performance/global_architecture.py --binary target/debug/revaro --batch --latency-ms 100 --output /tmp/revaro-after-100ms.json
+cargo build -p theca-server
+python3 tests/performance/global_architecture.py --binary target/debug/theca --batch --output /tmp/theca-after.json
+python3 tests/performance/global_architecture.py --binary target/debug/theca --batch --latency-ms 100 --output /tmp/theca-after-100ms.json
 cargo test --workspace
 node --test tests/transport/*.test.mjs
 ```

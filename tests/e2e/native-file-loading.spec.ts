@@ -9,7 +9,7 @@ import { transportProxy } from './fixtures/transport-proxy'
 for (const disconnectAtBytes of [0, 1024 * 1024])
 test(`${disconnectAtBytes ? 'interrupted' : 'high-bitrate'} native video plays and seeks without worker Range amplification`, async ({ browser, baseURL }, testInfo) => {
   test.setTimeout(180_000)
-  const scratch = mkdtempSync(join(tmpdir(), 'revaro-native-video-'))
+  const scratch = mkdtempSync(join(tmpdir(), 'theca-native-video-'))
   const path = join(scratch, 'high-bitrate.webm')
   let bytes: Buffer
   try {
@@ -55,7 +55,7 @@ test(`${disconnectAtBytes ? 'interrupted' : 'high-bitrate'} native video plays a
     proxy.tracked.add(preview)
     const rewritten: string[] = []
     page.on('response', response => {
-      if (new URL(response.url()).pathname === preview && response.headers()['x-revaro-transport']) rewritten.push(response.url())
+      if (new URL(response.url()).pathname === preview && response.headers()['x-theca-transport']) rewritten.push(response.url())
     })
     await navigate(page, '视频')
     await page.getByRole('button', { name: '打开搜索', exact: true }).click()

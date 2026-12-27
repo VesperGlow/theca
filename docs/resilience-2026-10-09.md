@@ -53,14 +53,14 @@ Node 测试通过。Rust 依赖审计未发现安全漏洞，仍有 `paste` 和
 浏览器均通过。WebKit 包含触屏和窄屏账户界面，FileReader 垃圾回收测量只在
 Chromium CDP 执行。
 
-main 提交 `9bd237b` 的 [CI #322](https://github.com/VesperGlow/revaro/actions/runs/37916323158)
+main 提交 `9bd237b` 的 [CI #322](https://github.com/VesperGlow/theca/actions/runs/37916323158)
 通过 Rust 质量门、负载验收、真实 Docker 镜像构建、容器运行及 Compose 检查。
 Chromium 122 项通过、1 项跳过，图库用例因测试上传 Origin 指向错误端口而
 失败，镜像发布被质量门阻止。该 403 已在独立实例复现；测试改为从当前页面
 获取 Origin 后，按 CI 默认地址执行的图库 4 项全部通过。最后的源代码由
 下一次 main CI 执行全量回归，本文不把此前失败的 CI 计为通过。
 
-随后提交 `c8b5380` 的 [CI #324](https://github.com/VesperGlow/revaro/actions/runs/37922912181)
+随后提交 `c8b5380` 的 [CI #324](https://github.com/VesperGlow/theca/actions/runs/37922912181)
 通过 Rust、备份恢复及 Chromium/Firefox 质量门。Chromium 126 项直接通过、
 1 项拖放用例重试通过、1 项可选测试跳过，Firefox 17 项通过、1 项 CDP 测量
 跳过。WebKit 的 320px 布局用例两次测到页面宽度 322px，发布因此被阻止。
@@ -125,5 +125,5 @@ WebKit 引擎和触屏模拟不等同于实体 iPhone/iPad 验收。
 
 本机草稿最多四份、每份 1 MiB，浏览器清理存储、主动退出登录或修改密码会删除
 草稿。它用于找回尚未保存的输入，持久数据仍以服务端保存和离线备份为准。
-现有 `revaro backup` / `restore` 可生成并验证数据库、对象与 SHA-256 清单；
+现有 `theca backup` / `restore` 可生成并验证数据库、对象与 SHA-256 清单；
 常规备份操作见 [README](../README.md#文件与恢复)。

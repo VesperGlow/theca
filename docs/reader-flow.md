@@ -1,6 +1,6 @@
 # 阅读器架构：轻量混合（服务端 reading flow + 客户端 CSS columns 分页）
 
-本文记录 Revaro 阅读器当前架构（取代旧的“服务端 Chromium 固定分页”方案，
+本文记录 Theca 阅读器当前架构（取代旧的“服务端 Chromium 固定分页”方案，
 相关迁移过程见 git 历史）。
 
 ## 1. 设计目标与取舍
@@ -106,7 +106,7 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 
 ## 6. 客户端分页与窗口
 
-- 容器：`.rf-flow.revaro-content` 是一棵连续多栏容器（绝对定位、宽=屏宽、
+- 容器：`.rf-flow.theca-content` 是一棵连续多栏容器（绝对定位、宽=屏宽、
   高=阅读区高、`column-width`/`column-gap`/`column-fill:auto`、字号/行距/
   图片上限等以 CSS 变量注入）。栏距恒等于 2×侧边距 → 栏宽 + 栏距 = 屏宽，
   因此每“页”恰好平移一屏宽（纯 transform）。
@@ -120,7 +120,7 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 
 ## 7. 缓存架构（Rust 服务端 + 浏览器 Cache Storage）
 
-服务端（`revaro-server`）：
+服务端（`theca-server`）：
 
 - 解析后的书由 `ReaderRuntime` 的有界 LRU 保存；按对象键加锁，避免并发首次
   打开重复解析。
@@ -132,7 +132,7 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 - `LocalStore` 的临时文件、fsync、原子替换和只创建派生对象语义保证崩溃与并发
   下不会暴露半成品。
 
-客户端（`crates/revaro-web/src/modules/books/cache.rs`）：
+客户端（`crates/theca-web/src/modules/books/cache.rs`）：
 
 - 内存 `ChunkCache` 是 L1；manifest 用 `localStorage` 快速恢复，HTML chunk
   用 Cache Storage 作为 L2，避免把大段 HTML 放进同步存储。
@@ -143,12 +143,12 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
 
 ## 8. 实施状态
 
-- Rust：`crates/revaro-reader` 负责 EPUB/TXT 解析和 flow；
-  `crates/revaro-server/src/modules/books/reader.rs` 负责 manifest/chunk 端点、幂等
-  构建、自愈和进度；`crates/revaro-web/src/modules/books/reader.rs` 负责 CSS
+- Rust：`crates/theca-reader` 负责 EPUB/TXT 解析和 flow；
+  `crates/theca-server/src/modules/books/reader.rs` 负责 manifest/chunk 端点、幂等
+  构建、自愈和进度；`crates/theca-web/src/modules/books/reader.rs` 负责 CSS
   columns、窗口、导航、偏好和生命周期；`reader_cache.rs` 负责浏览器缓存。
-- 测试：`revaro-reader` 与 `revaro-server` 覆盖 flow 不变量、locator 往返、
-  spine 边界、TXT 连续性、端点契约、并发幂等和 chunk 自愈；`revaro-web` 覆盖
+- 测试：`theca-reader` 与 `theca-server` 覆盖 flow 不变量、locator 往返、
+  spine 边界、TXT 连续性、端点契约、并发幂等和 chunk 自愈；`theca-web` 覆盖
   纯逻辑与 manifest 校验；`tests/e2e/rust-reader-ui.spec.ts` 覆盖真实上传、
   首屏、翻页、目录、字号/viewport 重排及进度重开。新增功能测试见 `tests/e2e/features.spec.ts`；
   不将尚未验证的深链、触摸和长章性能列为浏览器覆盖。
@@ -175,6 +175,6 @@ chunk」为排版原点，窗口增删会改变后续所有 page break（相位�
   （避免大规模 CSS columns reflow）。窗口保留当前 spine 的前缀，并向前预取最多 3 个 chunk；长 spine 内驻留量可能增长
   （身后 2 + 前方 3），PageCache 容量 24 保持不变——翻页热路径仍零网络。
 - **精简镜像**：发布镜像不安装 Debian 完整 ffmpeg，而由 Dockerfile 的 multi-stage
-  `ffmpeg` 生成与 Rust `revaro-media` ABI 匹配的 shared libraries；运行层只
-  COPY `revaro`、Leptos bundle 和少量 `.so`，没有 `ffmpeg`/`ffprobe` 命令、
+  `ffmpeg` 生成与 Rust `theca-media` ABI 匹配的 shared libraries；运行层只
+  COPY `theca`、Leptos bundle 和少量 `.so`，没有 `ffmpeg`/`ffprobe` 命令、
   独立 data-plane 或 Go/Node 构建产物。

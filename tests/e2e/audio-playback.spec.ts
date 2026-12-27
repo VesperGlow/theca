@@ -47,7 +47,7 @@ test('audio categories keep files, chapters and resume independent', async ({ pa
   await expect(page.getByRole('button', { name: '暂停音乐', exact: true })).toBeVisible()
   await expect(audio).toHaveAttribute('preload', 'auto')
   await expect(page.locator('audio').nth(1)).toHaveAttribute('preload', 'none')
-  await expect(page.locator('audio').nth(1)).toHaveAttribute('data-revaro-next', 'true')
+  await expect(page.locator('audio').nth(1)).toHaveAttribute('data-theca-next', 'true')
   await expect(page.locator('.dock-chapter-marker')).toHaveCount(3)
   await expect(page.locator('.dock-buffer').first()).toBeAttached()
   await page.getByRole('button', { name: '暂停音乐', exact: true }).click()

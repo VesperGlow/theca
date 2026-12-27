@@ -1,7 +1,7 @@
 services:
-  revaro:
+  theca:
     build: .
-    image: revaro-e2e:local
+    image: theca-e2e:local
     ports:
       - "127.0.0.1:18080:8080"
     environment:
@@ -9,17 +9,17 @@ services:
       APP_DATA_DIR: /data
       APP_OBJECTS_DIR: /objects
       APP_CACHES_DIR: /caches
-      APP_WEB_DIR: /opt/revaro/web
+      APP_WEB_DIR: /opt/theca/web
       APP_BASE_URL: http://127.0.0.1:18080
       COOKIE_SECURE: "false"
       ADMIN_USERNAME: admin
-      ADMIN_PASSWORD: revaro-e2e-password
+      ADMIN_PASSWORD: theca-e2e-password
     volumes:
-      - revaro-e2e-data:/data
-      - revaro-e2e-objects:/objects
-      - revaro-e2e-caches:/caches
+      - theca-e2e-data:/data
+      - theca-e2e-objects:/objects
+      - theca-e2e-caches:/caches
 
 volumes:
-  revaro-e2e-data:
-  revaro-e2e-objects:
-  revaro-e2e-caches:
+  theca-e2e-data:
+  theca-e2e-objects:
+  theca-e2e-caches:

@@ -1,0 +1,644 @@
+//! The persisted domain model.
+//!
+//! Every type here maps to exactly one SQLite table (or to a projection of one)
+//! and serializes to the same JSON the Go server produced. Field names, `null`
+//! versus omitted semantics and enum spellings are part of the product's
+//! compatibility surface: changing them would break existing databases and
+//! already-deployed browsers, so they are pinned by the tests at the bottom of
+//! this module.
+
+use crate::serde_helpers::null_default;
+
+use serde::{Deserialize, Serialize};
+
+use crate::time::Timestamp;
+
+/// Declare a `String`-backed enum with one canonical wire/database spelling.
+///
+/// The spelling is used identically in SQLite `CHECK` constraints, JSON bodies
+/// and query parameters, so it is defined once here.
+macro_rules! string_enum {
+    (
+        $(#[$meta:meta])*
+        $name:ident { $($(#[$variant_meta:meta])* $variant:ident => $text:literal),+ $(,)? }
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum $name {
+            $(
+                $(#[$variant_meta])*
+                #[doc = concat!("Wire and database spelling: `", $text, "`.")]
+                $variant,
+            )+
+        }
+
+        impl $name {
+            /// Every variant, in declaration order.
+            pub const ALL: &'static [$name] = &[$($name::$variant),+];
+
+            /// The canonical wire and database spelling.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $text),+
+                }
+            }
+        }
+
+        impl std::fmt::Display for $name {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+
+        impl std::str::FromStr for $name {
+            type Err = crate::model::UnknownEnumValue;
+
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
+                match value {
+                    $($text => Ok($name::$variant),)+
+                    other => Err(crate::model::UnknownEnumValue {
+                        type_name: stringify!($name),
+                        value: other.to_owned(),
+                    }),
+                }
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<Self, D::Error> {
+                let raw = String::deserialize(deserializer)?;
+                raw.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    };
+}
+
+/// A value that is not a member of a string-backed enum.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{value:?} is not a valid {type_name}")]
+pub struct UnknownEnumValue {
+    /// The enum type that was being parsed.
+    pub type_name: &'static str,
+    /// The rejected value.
+    pub value: String,
+}
+
+/// Whether a row in `files` is a regular file or a directory.
+///
+/// `Unknown` is a response-only value. The historical browser treated a
+/// future kind as a generic, non-directory item, so decoding a children list
+/// must not fail just because the server added a kind. Database parsing stays
+/// strict through [`FromStr`], which accepts only the two persisted values.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FileKind {
+    /// A regular file.
+    #[default]
+    File,
+    /// A directory.
+    Directory,
+    /// A kind introduced by a newer server response.
+    Unknown,
+}
+
+impl FileKind {
+    /// Every kind persisted by the database.
+    pub const ALL: &'static [Self] = &[Self::File, Self::Directory];
+
+    /// Canonical wire spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Directory => "directory",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl std::fmt::Display for FileKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for FileKind {
+    type Err = crate::model::UnknownEnumValue;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "file" => Ok(Self::File),
+            "directory" => Ok(Self::Directory),
+            other => Err(crate::model::UnknownEnumValue {
+                type_name: "FileKind",
+                value: other.to_owned(),
+            }),
+        }
+    }
+}
+
+impl Serialize for FileKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for FileKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        raw.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+string_enum! {
+    /// Lifecycle of a row in `files`.
+    #[derive(Default)]
+    FileStatus {
+        /// Metadata exists, bytes are still uploading.
+        Pending => "pending",
+        /// Bytes and metadata are committed.
+        #[default]
+        Ready => "ready",
+        /// Permanent deletion is in progress.
+        Deleting => "deleting",
+        /// A previous attempt failed.
+        Failed => "failed",
+    }
+}
+
+string_enum! {
+    /// How an upload transfers its bytes.
+    #[derive(Default)]
+    UploadMode {
+        #[default]
+        Single => "single",
+        Multipart => "multipart",
+    }
+}
+
+string_enum! {
+    /// Lifecycle of a row in `uploads`.
+    #[derive(Default)]
+    UploadStatus {
+        /// Accepting bytes.
+        #[default]
+        Pending => "pending",
+        /// Bytes committed.
+        Completed => "completed",
+        /// Abandoned by the client.
+        Aborted => "aborted",
+        /// A previous attempt failed.
+        Failed => "failed",
+    }
+}
+
+/// A row of the `files` table as the API exposes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct File {
+    /// Primary key.
+    pub id: String,
+    /// Owning directory, `null` for the virtual root.
+    pub parent_id: Option<String>,
+    /// Display name.
+    pub name: String,
+    /// File or directory.
+    #[serde(deserialize_with = "deserialize_file_kind")]
+    pub kind: FileKind,
+    /// Size in bytes; directories report `0`.
+    pub size: i64,
+    /// Stored content type, omitted when unset.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub mime_type: String,
+    /// Entity tag used for cache validation, omitted when unset.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub etag: String,
+    /// Integrity hash of the committed bytes, omitted when unset.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub content_hash: String,
+    /// Algorithm of [`File::content_hash`], omitted when unset.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub hash_algorithm: String,
+    /// Lifecycle state.
+    #[serde(deserialize_with = "deserialize_file_status")]
+    pub status: FileStatus,
+    /// Creation time.
+    #[serde(default = "missing_file_timestamp", deserialize_with = "null_default")]
+    pub created_at: Timestamp,
+    /// Last metadata change.
+    #[serde(default = "missing_file_timestamp", deserialize_with = "null_default")]
+    pub updated_at: Timestamp,
+    /// Soft-deletion time, omitted while the row is live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<Timestamp>,
+    /// Directory a trashed item should return to, omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_parent_id: Option<String>,
+    /// Whether a thumbnail or generated cover exists.
+    #[serde(
+        default,
+        deserialize_with = "null_default",
+        skip_serializing_if = "is_false"
+    )]
+    pub has_cover: bool,
+    /// Object-store key of the contents.
+    ///
+    /// Never leaves the server: the browser addresses files by id.
+    #[serde(skip)]
+    pub object_key: String,
+}
+
+fn missing_file_timestamp() -> Timestamp {
+    Timestamp::missing()
+}
+
+/// The historical browser treated every status other than `ready` as a muted
+/// item and did not validate the string against the current server enum. Keep
+/// that response tolerance while retaining strict `FromStr` parsing for
+/// persisted database values.
+fn deserialize_file_status<'de, D>(deserializer: D) -> Result<FileStatus, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(FileStatus::Failed))
+}
+
+/// Preserve an unknown response kind as a generic, non-directory item while
+/// keeping persisted database values strict.
+fn deserialize_file_kind<'de, D>(deserializer: D) -> Result<FileKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(|raw| raw.parse().ok())
+        .unwrap_or(FileKind::Unknown))
+}
+
+impl File {
+    /// True when this row is a directory.
+    #[must_use]
+    pub fn is_directory(&self) -> bool {
+        self.kind == FileKind::Directory
+    }
+
+    /// True when this row is a regular file whose bytes are committed.
+    #[must_use]
+    pub fn is_ready_file(&self) -> bool {
+        self.kind == FileKind::File && self.status == FileStatus::Ready
+    }
+
+    /// True when this row is in the trash.
+    #[must_use]
+    pub fn is_trashed(&self) -> bool {
+        self.deleted_at.is_some()
+    }
+}
+
+/// One hop of a breadcrumb trail.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FolderRef {
+    /// Directory id.
+    #[serde(default, deserialize_with = "null_default")]
+    pub id: String,
+    /// Directory name.
+    #[serde(default, deserialize_with = "null_default")]
+    pub name: String,
+}
+
+/// Playback position for one audio or video file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MediaProgress {
+    /// Resume position in seconds.
+    #[serde(default, deserialize_with = "null_default")]
+    pub position: f64,
+    /// Known duration in seconds.
+    #[serde(default, deserialize_with = "null_default")]
+    pub duration: f64,
+    /// When the position was last written, omitted when never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<Timestamp>,
+    /// Server-assigned version. Client clocks never determine write ordering.
+    #[serde(default)]
+    pub revision: u64,
+    /// Fences writes from players superseded by another listening session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer: Option<String>,
+    #[serde(default)]
+    pub sequence: u64,
+    /// Only an actual ended event marks a track complete.
+    #[serde(default)]
+    pub completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening_revision: Option<u64>,
+}
+
+/// Reading position for one book.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookProgress {
+    /// The stored reading anchor, omitted when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<crate::reader::Anchor>,
+}
+
+/// Public share state of a single file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareStatus {
+    /// Custom URL suffix after `/s/`, absent for random links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_slug: Option<String>,
+    /// The expiration instant; absent for a permanent link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+    /// Whether a share link exists.
+    #[serde(default, deserialize_with = "null_default")]
+    pub active: bool,
+    /// The public URL, present only while active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// When the share was created, present only while active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<Timestamp>,
+}
+
+/// One acknowledged part of a multipart upload.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadPart {
+    /// 1-based part number.
+    #[serde(default, deserialize_with = "null_default")]
+    pub part_number: i32,
+    /// Part size in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i64>,
+    /// Entity tag returned when the part was stored.
+    #[serde(default, deserialize_with = "null_default")]
+    pub etag: String,
+    /// Optional per-part integrity hash.
+    ///
+    /// Older successful resume responses omitted this field altogether.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
+}
+
+/// The signed-in administrator's profile.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Profile {
+    /// Login name.
+    pub username: String,
+    /// Whether an avatar image is stored.
+    #[serde(default, deserialize_with = "null_default")]
+    pub has_avatar: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enum_spellings_match_the_database_constraints() {
+        assert_eq!(FileKind::File.as_str(), "file");
+        assert_eq!(FileKind::Directory.as_str(), "directory");
+        assert_eq!(FileStatus::Pending.as_str(), "pending");
+        assert_eq!(FileStatus::Ready.as_str(), "ready");
+        assert_eq!(FileStatus::Deleting.as_str(), "deleting");
+        assert_eq!(FileStatus::Failed.as_str(), "failed");
+        assert_eq!(UploadMode::Single.as_str(), "single");
+        assert_eq!(UploadMode::Multipart.as_str(), "multipart");
+        assert_eq!(UploadStatus::Aborted.as_str(), "aborted");
+    }
+
+    #[test]
+    fn enum_parsing_rejects_unknown_spellings() {
+        assert_eq!("ready".parse::<FileStatus>(), Ok(FileStatus::Ready));
+        let error = "bogus".parse::<FileStatus>().unwrap_err();
+        assert_eq!(error.type_name, "FileStatus");
+        assert_eq!(error.value, "bogus");
+    }
+
+    #[test]
+    fn every_variant_round_trips() {
+        for variant in FileStatus::ALL {
+            assert_eq!(variant.as_str().parse::<FileStatus>(), Ok(*variant));
+        }
+        for variant in UploadMode::ALL {
+            assert_eq!(variant.as_str().parse::<UploadMode>(), Ok(*variant));
+        }
+    }
+
+    #[test]
+    fn file_json_matches_the_historical_shape() {
+        let file = File {
+            id: "0190f8f0-1c2b-7c3d-9e4f-5a6b7c8d9e0f".into(),
+            parent_id: None,
+            name: "photo.png".into(),
+            kind: FileKind::File,
+            size: 42,
+            mime_type: "image/png".into(),
+            etag: "abc".into(),
+            content_hash: String::new(),
+            hash_algorithm: String::new(),
+            status: FileStatus::Ready,
+            created_at: Timestamp::parse("2024-05-06T07:08:09Z").unwrap(),
+            updated_at: Timestamp::parse("2024-05-06T07:08:09Z").unwrap(),
+            deleted_at: None,
+            restore_parent_id: None,
+            has_cover: false,
+            object_key: "blobs/secret".into(),
+        };
+        let json = serde_json::to_value(&file).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "id": "0190f8f0-1c2b-7c3d-9e4f-5a6b7c8d9e0f",
+                "parent_id": null,
+                "name": "photo.png",
+                "kind": "file",
+                "size": 42,
+                "mime_type": "image/png",
+                "etag": "abc",
+                "status": "ready",
+                "created_at": "2024-05-06T07:08:09Z",
+                "updated_at": "2024-05-06T07:08:09Z"
+            })
+        );
+        // The object key must never reach the browser.
+        assert!(!serde_json::to_string(&file).unwrap().contains("secret"));
+    }
+
+    #[test]
+    fn file_responses_treat_unknown_statuses_as_non_ready() {
+        let base = serde_json::json!({
+            "id": "file",
+            "parent_id": null,
+            "name": "future.txt",
+            "kind": "file",
+            "size": 1,
+            "created_at": "2024-05-06T07:08:09Z",
+            "updated_at": "2024-05-06T07:08:09Z"
+        });
+        let mut unknown = base.clone();
+        unknown["status"] = serde_json::json!("future_status");
+        assert_eq!(
+            serde_json::from_value::<File>(unknown).unwrap().status,
+            FileStatus::Failed
+        );
+
+        let mut non_string = base;
+        non_string["status"] = serde_json::Value::Null;
+        assert_eq!(
+            serde_json::from_value::<File>(non_string).unwrap().status,
+            FileStatus::Failed
+        );
+    }
+
+    #[test]
+    fn file_responses_treat_unknown_kinds_as_generic_without_relaxing_database_parsing() {
+        let file = serde_json::from_value::<File>(serde_json::json!({
+            "id": "future-kind",
+            "parent_id": null,
+            "name": "future.bin",
+            "kind": "future_kind",
+            "size": 1,
+            "status": "ready",
+            "created_at": "2024-05-06T07:08:09Z",
+            "updated_at": "2024-05-06T07:08:09Z"
+        }))
+        .unwrap();
+        assert_eq!(file.kind, FileKind::Unknown);
+        assert!(!file.is_directory());
+        assert!(!file.is_ready_file());
+        assert!("future_kind".parse::<FileKind>().is_err());
+        assert!(serde_json::from_str::<FileKind>(r#""future_kind""#).is_err());
+    }
+
+    #[test]
+    fn file_responses_treat_nullable_optional_fields_as_empty_without_affecting_required_data() {
+        let file = serde_json::from_value::<File>(serde_json::json!({
+            "id": "nullable-fields",
+            "parent_id": null,
+            "name": "nullable.txt",
+            "kind": "file",
+            "size": 1,
+            "mime_type": null,
+            "etag": null,
+            "content_hash": null,
+            "hash_algorithm": null,
+            "status": "ready",
+            "created_at": "2024-05-06T07:08:09Z",
+            "updated_at": "2024-05-06T07:08:09Z",
+            "has_cover": null
+        }))
+        .unwrap();
+        assert_eq!(file.mime_type, "");
+        assert_eq!(file.etag, "");
+        assert_eq!(file.content_hash, "");
+        assert_eq!(file.hash_algorithm, "");
+        assert!(!file.has_cover);
+    }
+
+    #[test]
+    fn file_responses_treat_unused_timestamps_as_defaults() {
+        let mut missing = serde_json::json!({
+            "id": "missing-time",
+            "parent_id": null,
+            "name": "missing-time.txt",
+            "kind": "file",
+            "size": 1,
+            "status": "ready"
+        });
+        let file = serde_json::from_value::<File>(missing.clone()).unwrap();
+        assert!(file.created_at.is_missing());
+        assert!(file.updated_at.is_missing());
+
+        missing["created_at"] = serde_json::Value::Null;
+        missing["updated_at"] = serde_json::Value::Null;
+        let nullable = serde_json::from_value::<File>(missing).unwrap();
+        assert_eq!(nullable.created_at, Timestamp::default());
+        assert_eq!(nullable.updated_at, Timestamp::default());
+
+        let invalid = serde_json::from_value::<File>(serde_json::json!({
+            "id": "invalid-time",
+            "parent_id": null,
+            "name": "invalid-time.txt",
+            "kind": "file",
+            "size": 1,
+            "status": "ready",
+            "created_at": 123
+        }));
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn share_responses_treat_nullable_fields_as_an_inactive_share() {
+        let share = serde_json::from_value::<ShareStatus>(serde_json::json!({
+            "active": null,
+            "url": null,
+            "created_at": null
+        }))
+        .unwrap();
+        assert!(!share.active);
+        assert!(share.url.is_none());
+        assert!(share.created_at.is_none());
+    }
+
+    #[test]
+    fn profile_responses_treat_nullable_avatar_as_absent() {
+        let profile = serde_json::from_value::<Profile>(serde_json::json!({
+            "username": "admin",
+            "has_avatar": null
+        }))
+        .unwrap();
+        assert_eq!(profile.username, "admin");
+        assert!(!profile.has_avatar);
+    }
+
+    #[test]
+    fn media_progress_treats_nullable_numbers_as_zero() {
+        let progress = serde_json::from_value::<MediaProgress>(serde_json::json!({
+            "position": null,
+            "duration": null,
+            "updated_at": null
+        }))
+        .unwrap();
+        assert_eq!(progress.position, 0.0);
+        assert_eq!(progress.duration, 0.0);
+        assert!(progress.updated_at.is_none());
+
+        let invalid = serde_json::from_value::<MediaProgress>(serde_json::json!({
+            "position": "ten"
+        }));
+        assert!(invalid.is_err());
+    }
+}

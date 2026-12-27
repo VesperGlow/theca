@@ -9,7 +9,7 @@ test('one persistent header serves every page, with working tools, routes and gl
   await login(page)
   await page.evaluate(() => { (window as any).__header = document.querySelector('header.topbar') })
   const nav = page.getByRole('navigation', { name: '主导航', exact: true })
-  for (const label of ['首页', '书籍', '音乐', '图片', '视频', 'Galgame', '文件', '回收站']) {
+  for (const label of ['首页', '书籍', '音乐', '图片', '视频', '文件', '回收站']) {
     await navigate(page, label)
     await expect(page.locator('header.topbar')).toHaveCount(1)
     await expect(page.locator('.app-shell header.topbar, .library-topbar')).toHaveCount(0)
@@ -78,7 +78,7 @@ test('shared navigation, tools and search remain usable across mobile breakpoint
       expect(positions[index].width).toBeCloseTo(width / 4, 1)
       expect(positions[index].x).toBeCloseTo(index * width / 4, 1)
     }
-    for (const label of ['书籍', '音乐', '图片', '视频', 'Galgame', '文件']) {
+    for (const label of ['书籍', '音乐', '图片', '视频', '文件']) {
       await navigate(page, label)
       await expect(nav.locator('[aria-current="page"]')).toHaveAttribute('aria-label', label === '图片' ? '图库' : label)
       await expect(nav.getByLabel('内容库', { exact: true })).toHaveAttribute('aria-expanded', 'false')
@@ -127,7 +127,7 @@ test('library menus support dismissal, keyboard focus, history and desktop resiz
   const panel = nav.locator('.library-navigation-menu-panel')
   await trigger.click()
   await expect(panel).toBeVisible()
-  expect(await panel.getByRole('link').allTextContents()).toEqual(['书籍', '音乐', '图库', '视频', 'Galgame'])
+  expect(await panel.getByRole('link').allTextContents()).toEqual(['书籍', '音乐', '图库', '视频'])
   const bounds = (await panel.boundingBox())!
   expect(bounds.x).toBe(0)
   expect(bounds.width).toBe(390)
@@ -136,7 +136,7 @@ test('library menus support dismissal, keyboard focus, history and desktop resiz
   const close = nav.getByRole('button', { name: '关闭内容库菜单', exact: true })
   await close.focus()
   await page.keyboard.press('Shift+Tab')
-  await expect(panel.getByRole('link', { name: 'Galgame', exact: true })).toBeFocused()
+  await expect(panel.getByRole('link', { name: '视频', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(close).toBeFocused()
   await page.keyboard.press('Escape')
@@ -164,13 +164,13 @@ test('library menus support dismissal, keyboard focus, history and desktop resiz
   const desktop = page.getByRole('navigation', { name: '主导航', exact: true, includeHidden: true })
   const desktopIcons = desktop.locator(':scope > a, :scope > .library-navigation-menu > details > summary')
   expect(await desktopIcons.evaluateAll(elements => elements.map(element => element.getAttribute('aria-label')))).toEqual(['首页', '文件', '内容库', '回收站'])
-  await expect(desktop.getByRole('link', { includeHidden: true })).toHaveCount(8)
+  await expect(desktop.getByRole('link', { includeHidden: true })).toHaveCount(7)
   await expect(desktop.getByRole('link', { name: '音乐', exact: true, includeHidden: true })).toHaveAttribute('aria-current', 'page')
   const desktopTrigger = desktop.getByLabel('内容库', { exact: true })
   const desktopPanel = desktop.locator('.library-navigation-menu-panel')
   await desktopTrigger.press('Enter')
   await expect(desktopPanel).toBeVisible()
-  expect(await desktopPanel.getByRole('link').allTextContents()).toEqual(['书籍', '音乐', '图库', '视频', 'Galgame'])
+  expect(await desktopPanel.getByRole('link').allTextContents()).toEqual(['书籍', '音乐', '图库', '视频'])
   const dropdownBounds = (await desktopPanel.boundingBox())!
   const triggerBounds = (await desktopTrigger.boundingBox())!
   expect(dropdownBounds.y).toBe(triggerBounds.y + triggerBounds.height + 8)

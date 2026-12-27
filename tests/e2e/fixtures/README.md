@@ -1,8 +1,8 @@
-# Revaro browser fixture
+# Theca browser fixture
 
 `preview.webm` is a checked in VP9 sample used by the Rust media viewer test.
 The test uploads it through the application and exercises native video playback,
-playback controls against a real `revaro` process.
+playback controls against a real `theca` process.
 
 Run the current browser tests from this directory:
 
@@ -14,13 +14,13 @@ npm test
 
 `preview.flac` is an original 30-second mono silent FLAC (8 kHz, 16-bit),
 encoded once with libFLAC for native audio tests. The shared fixture at
-`crates/revaro-server/tests/fixtures/preview-chapters.flac` keeps those same
+`crates/theca-server/tests/fixtures/preview-chapters.flac` keeps those same
 samples and adds six native CUESHEET/Vorbis chapters at 0, 5, 10, 15, 20 and 25
 seconds. It lives in the Cargo workspace so Rust API tests can also compile in
 the Docker build, where browser tests are excluded. Rust API tests verify those
 titles/times survive a conflicting chapter sidecar and a cached probe.
 
-`crates/revaro-media/tests/fixtures/preview-cover.flac` adds an original 800 × 400
+`crates/theca-media/tests/fixtures/preview-cover.flac` adds an original 800 × 400
 PNG front cover to that chapter fixture. Native engine/API tests and the music
 card/player browser test decode its artwork without requiring an `ffmpeg`
 executable. These tests also run in the Docker build against the production
@@ -45,5 +45,3 @@ Set `E2E_FFMPEG` to an FFmpeg executable (or put `ffmpeg` on PATH) to run the
 generated FLAC case. `player-regressions.spec.ts` covers native-duration fallback
 and updates, mouse/touch drags and cancellation, keyboard seeks, chapter nodes,
 late history responses, and mini/full player synchronization.
-
-`galgame-index.zip` 是只含伪 XP3 字节和说明文本的合成 ZIP，用于 Galgame 分享鉴权、索引和 Range 测试；它不是可玩游戏，不验证引擎兼容性。

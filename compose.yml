@@ -1,6 +1,6 @@
 services:
-  revaro:
-    image: "${REVARO_IMAGE:-ghcr.io/vesperglow/revaro:latest}"
+  theca:
+    image: "${THECA_IMAGE:-ghcr.io/vesperglow/theca:latest}"
     restart: unless-stopped
     ports:
       - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-8080}:8080"
@@ -9,7 +9,7 @@ services:
       APP_DATA_DIR: /data
       APP_OBJECTS_DIR: /objects
       APP_CACHES_DIR: /caches
-      APP_WEB_DIR: /opt/revaro/web
+      APP_WEB_DIR: /opt/theca/web
       APP_BASE_URL: "${APP_BASE_URL:-http://localhost:${APP_PORT:-8080}}"
       APP_LOCAL_ADDR: "${APP_LOCAL_ADDR:-}"
       COOKIE_SECURE: "${COOKIE_SECURE:-}"
@@ -28,9 +28,9 @@ services:
       FLOW_CACHE_TTL: "${FLOW_CACHE_TTL:-720h}"
       FLOW_CACHE_CAPACITY: "${FLOW_CACHE_CAPACITY:-1073741824}"
     volumes:
-      - revaro-data:/data
-      - revaro-objects:/objects
-      - revaro-caches:/caches
+      - theca-data:/data
+      - theca-objects:/objects
+      - theca-caches:/caches
     read_only: true
     tmpfs:
       - /tmp:size=1g,mode=1777
@@ -46,6 +46,6 @@ services:
       start_period: 30s
 
 volumes:
-  revaro-data:
-  revaro-objects:
-  revaro-caches:
+  theca-data:
+  theca-objects:
+  theca-caches:

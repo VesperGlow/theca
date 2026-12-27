@@ -1,4 +1,4 @@
-//! Build orchestration for the Revaro workspace.
+//! Build orchestration for the Theca workspace.
 //!
 //! Replacing the old two-toolchain setup (npm + Vite for the UI, Go for the
 //! server) with a single driver means there is one place that knows how to turn
@@ -27,7 +27,7 @@ use sha2::{Digest as _, Sha256};
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 /// Crate that produces the browser bundle.
-const WEB_PACKAGE: &str = "revaro-web";
+const WEB_PACKAGE: &str = "theca-web";
 
 /// Version of the `wasm-bindgen` CLI the bundle must be generated with.
 ///
@@ -81,7 +81,7 @@ fn main() -> ExitCode {
 
 fn print_usage() {
     eprintln!(
-        "Revaro build driver\n\n\
+        "Theca build driver\n\n\
          USAGE:\n    cargo xtask <task>\n\n\
          TASKS:\n\
          \x20   web-build     Build the Leptos client and emit the wasm bundle to dist/web\n\
@@ -125,7 +125,7 @@ fn web_build(root: &Path, args: &[String]) -> Result<(), String> {
         .join("target")
         .join(WASM_TARGET)
         .join(profile)
-        .join("revaro_web.wasm");
+        .join("theca_web.wasm");
     if !artifact.is_file() {
         return Err(format!("expected wasm artifact at {}", artifact.display()));
     }
@@ -155,7 +155,7 @@ fn web_build(root: &Path, args: &[String]) -> Result<(), String> {
         .arg("--out-dir")
         .arg(&dist)
         .arg("--out-name")
-        .arg("revaro_web")
+        .arg("theca_web")
         .arg("--no-typescript")
         .arg(&artifact);
     if let Err(message) = run(&mut bindgen, "run wasm-bindgen") {
@@ -192,7 +192,7 @@ fn web_build(root: &Path, args: &[String]) -> Result<(), String> {
 
 /// Name the paired WASM/JS by their contents and precompress the WASM once.
 fn fingerprint_bundle(dist: &Path, previous: &Path) -> Result<(), String> {
-    let wasm_path = dist.join("revaro_web_bg.wasm");
+    let wasm_path = dist.join("theca_web_bg.wasm");
     let wasm = std::fs::read(&wasm_path).map_err(|error| format!("read WASM: {error}"))?;
     let wasm_name = format!("core.{:x}.wasm", Sha256::digest(&wasm));
     std::fs::rename(&wasm_path, dist.join(&wasm_name))
@@ -200,14 +200,14 @@ fn fingerprint_bundle(dist: &Path, previous: &Path) -> Result<(), String> {
 
     let (brotli_size, gzip_size) = precompress(dist, previous, &wasm_name, &wasm)?;
 
-    let glue_path = dist.join("revaro_web.js");
+    let glue_path = dist.join("theca_web.js");
     let glue =
         std::fs::read_to_string(&glue_path).map_err(|error| format!("read WASM glue: {error}"))?;
-    if !glue.contains("new URL('revaro_web_bg.wasm', import.meta.url)") {
+    if !glue.contains("new URL('theca_web_bg.wasm', import.meta.url)") {
         return Err("wasm-bindgen default WASM URL changed; update fingerprinting".to_owned());
     }
-    let glue = glue.replace("revaro_web_bg.wasm", &wasm_name);
-    let glue_name = format!("revaro_web.{:x}.js", Sha256::digest(glue.as_bytes()));
+    let glue = glue.replace("theca_web_bg.wasm", &wasm_name);
+    let glue_name = format!("theca_web.{:x}.js", Sha256::digest(glue.as_bytes()));
     std::fs::write(dist.join(&glue_name), &glue)
         .map_err(|error| format!("write fingerprinted WASM glue: {error}"))?;
     std::fs::remove_file(&glue_path)
@@ -236,14 +236,14 @@ fn fingerprint_bundle(dist: &Path, previous: &Path) -> Result<(), String> {
     let index_path = dist.join("index.html");
     let index = std::fs::read_to_string(&index_path)
         .map_err(|error| format!("read HTML shell: {error}"))?;
-    if !index.contains("__REVARO_WASM__") || !index.contains("__REVARO_MODULE__") {
+    if !index.contains("__THECA_WASM__") || !index.contains("__THECA_MODULE__") {
         return Err("HTML shell is missing bundle URL placeholders".to_owned());
     }
     std::fs::write(
         index_path,
         index
-            .replace("__REVARO_WASM__", &wasm_name)
-            .replace("__REVARO_MODULE__", &glue_name)
+            .replace("__THECA_WASM__", &wasm_name)
+            .replace("__THECA_MODULE__", &glue_name)
             .replace("/styles.css", &format!("/{css_name}")),
     )
     .map_err(|error| format!("write HTML bundle URLs: {error}"))?;
@@ -369,7 +369,7 @@ fn preserve_hashed_assets(previous: &Path, dist: &Path) -> Result<(), String> {
         let name = name.to_string_lossy();
         if (name.starts_with("core.")
             || (name.starts_with("styles.") && name != "styles.css")
-            || (name.starts_with("revaro_web.") && name != "revaro_web.js"))
+            || (name.starts_with("theca_web.") && name != "theca_web.js"))
             && entry.path().is_file()
             && !dist.join(name.as_ref()).exists()
         {
@@ -552,7 +552,7 @@ fn build(root: &Path) -> Result<(), String> {
     let mut command = cargo();
     command
         .current_dir(root)
-        .args(["build", "--release", "-p", "revaro-server"]);
+        .args(["build", "--release", "-p", "theca-server"]);
     run(&mut command, "build the server")
 }
 
@@ -598,7 +598,7 @@ mod tests {
     #[test]
     fn compression_reuses_verified_sidecars_and_repairs_corrupt_previous() {
         let root =
-            std::env::temp_dir().join(format!("revaro-compression-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("theca-compression-test-{}", std::process::id()));
         let old = root.join("old");
         let next = root.join("next");
         let repaired = root.join("repaired");
@@ -634,18 +634,18 @@ mod tests {
     fn bundle_hashes_match_contents_and_compression_round_trips() {
         use std::io::Read as _;
 
-        let dist = std::env::temp_dir().join(format!("revaro-bundle-test-{}", std::process::id()));
+        let dist = std::env::temp_dir().join(format!("theca-bundle-test-{}", std::process::id()));
         std::fs::create_dir_all(&dist).unwrap();
         let wasm = b"\0asm\x01\0\0\0";
-        std::fs::write(dist.join("revaro_web_bg.wasm"), wasm).unwrap();
+        std::fs::write(dist.join("theca_web_bg.wasm"), wasm).unwrap();
         std::fs::write(
-            dist.join("revaro_web.js"),
-            "const path = new URL('revaro_web_bg.wasm', import.meta.url);",
+            dist.join("theca_web.js"),
+            "const path = new URL('theca_web_bg.wasm', import.meta.url);",
         )
         .unwrap();
         std::fs::write(
             dist.join("index.html"),
-            "<link href='/__REVARO_WASM__'><script src='/__REVARO_MODULE__'></script>",
+            "<link href='/__THECA_WASM__'><script src='/__THECA_MODULE__'></script>",
         )
         .unwrap();
         std::fs::write(dist.join("styles.css"), "@import \"test.css\";\n").unwrap();
@@ -655,7 +655,7 @@ mod tests {
         let wasm_name = format!("core.{:x}.wasm", Sha256::digest(wasm));
         let index = std::fs::read_to_string(dist.join("index.html")).unwrap();
         assert!(index.contains(&wasm_name));
-        assert!(!index.contains("__REVARO_"));
+        assert!(!index.contains("__THECA_"));
         let module_name = index
             .split("<script src='/")
             .nth(1)
@@ -666,7 +666,7 @@ mod tests {
         let module = std::fs::read(dist.join(module_name)).unwrap();
         assert_eq!(
             module_name,
-            format!("revaro_web.{:x}.js", Sha256::digest(&module))
+            format!("theca_web.{:x}.js", Sha256::digest(&module))
         );
         assert!(String::from_utf8(module).unwrap().contains(&wasm_name));
         for encoding in ["br", "gz"] {
@@ -683,7 +683,7 @@ mod tests {
             }
             assert_eq!(decoded, wasm);
         }
-        let next = dist.with_file_name(format!("revaro-bundle-next-{}", std::process::id()));
+        let next = dist.with_file_name(format!("theca-bundle-next-{}", std::process::id()));
         std::fs::create_dir_all(&next).unwrap();
         preserve_hashed_assets(&dist, &next).unwrap();
         assert_eq!(std::fs::read(next.join(&wasm_name)).unwrap(), wasm);

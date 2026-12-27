@@ -31,7 +31,7 @@ jobs:
       - name: Restore compiled Rust dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
-          prefix-key: revaro-rust-v1
+          prefix-key: theca-rust-v1
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install native build dependencies
@@ -63,9 +63,9 @@ jobs:
           cargo audit --file Cargo.lock
       - name: Build the release server for load checks
         # The release web bundle is built and exercised by the container job.
-        run: cargo build --locked --release -p revaro-server
+        run: cargo build --locked --release -p theca-server
       - name: Check personal-library load and interrupted-upload recovery
-        run: python3 tests/load/resilience.py --binary target/release/revaro --files 100000 --requests 600 --workers 8 --max-p95-ms 2000 --output target/resilience-load.json
+        run: python3 tests/load/resilience.py --binary target/release/theca --files 100000 --requests 600 --workers 8 --max-p95-ms 2000 --output target/resilience-load.json
       - name: Upload resilience measurements
         if: always()
         uses: actions/upload-artifact@v7
@@ -81,44 +81,44 @@ jobs:
       - uses: actions/checkout@v7
       - name: Validate Compose origin defaults
         run: |
-          compose_default_base_url="$(APP_PORT=18081 APP_BASE_URL= docker compose -f compose.local.yml config --format json | jq -r '.services.revaro.environment.APP_BASE_URL')"
+          compose_default_base_url="$(APP_PORT=18081 APP_BASE_URL= docker compose -f compose.local.yml config --format json | jq -r '.services.theca.environment.APP_BASE_URL')"
           test "$compose_default_base_url" = "http://localhost:18081"
           compose_default="$(APP_PORT=8080 APP_BASE_URL= COOKIE_SECURE= docker compose -f compose.yml config --format json)"
-          jq -e '.services.revaro.environment.APP_BASE_URL == "http://localhost:8080" and .services.revaro.environment.COOKIE_SECURE == ""' <<<"$compose_default" >/dev/null
-          compose_custom_base_url="$(APP_BASE_URL=https://files.example.test docker compose -f compose.yml config --format json | jq -r '.services.revaro.environment.APP_BASE_URL')"
+          jq -e '.services.theca.environment.APP_BASE_URL == "http://localhost:8080" and .services.theca.environment.COOKIE_SECURE == ""' <<<"$compose_default" >/dev/null
+          compose_custom_base_url="$(APP_BASE_URL=https://files.example.test docker compose -f compose.yml config --format json | jq -r '.services.theca.environment.APP_BASE_URL')"
           test "$compose_custom_base_url" = "https://files.example.test"
           host_compose="$(docker compose -f compose.host.yml config --format json)"
-          jq -e '.services.revaro.network_mode == "host" and (.services.revaro.ports // [] | length) == 0 and (.services.revaro.sysctls // {} | length) == 0' <<<"$host_compose" >/dev/null
-          jq -e '.services.revaro.environment.APP_ADDR == "127.0.0.1:8080"' <<<"$host_compose" >/dev/null
+          jq -e '.services.theca.network_mode == "host" and (.services.theca.ports // [] | length) == 0 and (.services.theca.sysctls // {} | length) == 0' <<<"$host_compose" >/dev/null
+          jq -e '.services.theca.environment.APP_ADDR == "127.0.0.1:8080"' <<<"$host_compose" >/dev/null
           example_cookie_secure="$(sed -n 's/^COOKIE_SECURE=//p' .env.example)"
           test -z "$example_cookie_secure"
       - name: Validate production Compose hardening
         run: |
           compose_json="$(docker compose -f compose.yml config --format json)"
-          jq -e '.services.revaro.read_only == true' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.restart == "unless-stopped"' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.security_opt | index("no-new-privileges:true") != null' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.cap_drop | index("ALL") != null' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.tmpfs | any(.[]; startswith("/tmp:size=1g"))' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.volumes | any(.[]; .type == "volume" and .target == "/data")' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.volumes | any(.[]; .type == "volume" and .target == "/objects")' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.volumes | any(.[]; .type == "volume" and .target == "/caches")' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.environment.APP_DATA_DIR == "/data" and .services.revaro.environment.APP_OBJECTS_DIR == "/objects" and .services.revaro.environment.APP_CACHES_DIR == "/caches" and .services.revaro.environment.APP_WEB_DIR == "/opt/revaro/web"' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.healthcheck.test == ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/readyz"]' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.ports | length == 1 and all(.[]; .host_ip == "127.0.0.1" and .target == 8080 and .published == "8080" and .protocol == "tcp")' <<<"$compose_json" >/dev/null
-          jq -e '.services.revaro.environment.APP_ADDR == "0.0.0.0:8080" and (.services.revaro.sysctls // {} | length) == 0' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.read_only == true' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.restart == "unless-stopped"' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.security_opt | index("no-new-privileges:true") != null' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.cap_drop | index("ALL") != null' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.tmpfs | any(.[]; startswith("/tmp:size=1g"))' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.volumes | any(.[]; .type == "volume" and .target == "/data")' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.volumes | any(.[]; .type == "volume" and .target == "/objects")' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.volumes | any(.[]; .type == "volume" and .target == "/caches")' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.environment.APP_DATA_DIR == "/data" and .services.theca.environment.APP_OBJECTS_DIR == "/objects" and .services.theca.environment.APP_CACHES_DIR == "/caches" and .services.theca.environment.APP_WEB_DIR == "/opt/theca/web"' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.healthcheck.test == ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/readyz"]' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.ports | length == 1 and all(.[]; .host_ip == "127.0.0.1" and .target == 8080 and .published == "8080" and .protocol == "tcp")' <<<"$compose_json" >/dev/null
+          jq -e '.services.theca.environment.APP_ADDR == "0.0.0.0:8080" and (.services.theca.sysctls // {} | length) == 0' <<<"$compose_json" >/dev/null
       - name: Generate tested image metadata
         id: tested-meta
         uses: docker/metadata-action@v6.2.0
         with:
-          images: ghcr.io/vesperglow/revaro
+          images: ghcr.io/vesperglow/theca
           tags: |
             type=raw,value=latest
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
           labels: |
-            org.opencontainers.image.title=revaro
+            org.opencontainers.image.title=theca
             org.opencontainers.image.description=Private local file manager with native media playback
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - uses: docker/setup-buildx-action@v4.1.0
@@ -127,18 +127,18 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          build-args: REVARO_RUN_CHECKS=0
+          build-args: THECA_RUN_CHECKS=0
           load: true
-          tags: revaro-e2e:local
+          tags: theca-e2e:local
           labels: ${{ steps.tested-meta.outputs.labels }}
           cache-from: |
-            type=gha,scope=revaro-image-amd64-v4
-            type=gha,scope=revaro-image-amd64-v3
-          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=revaro-image-amd64-v4,mode=max,ignore-error=true,timeout=10m' || '' }}
+            type=gha,scope=theca-image-amd64-v4
+            type=gha,scope=theca-image-amd64-v3
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=theca-image-amd64-v4,mode=max,ignore-error=true,timeout=10m' || '' }}
       - name: Assert Rust-only runtime boundary
         run: |
-          test "$(docker image inspect revaro-e2e:local --format '{{.Config.User}}')" = "revaro"
-          if docker run --rm --entrypoint /bin/sh revaro-e2e:local \
+          test "$(docker image inspect theca-e2e:local --format '{{.Config.User}}')" = "theca"
+          if docker run --rm --entrypoint /bin/sh theca-e2e:local \
               -c 'test "$(id -u)" = 10001 && test "$(id -g)" = 10001 && ! command -v go && ! command -v node && ! command -v npm'; then
             :
           else
@@ -146,12 +146,12 @@ jobs:
             exit 1
           fi
       - name: Export the image for isolated test runners
-        run: docker save --output /tmp/revaro-e2e.tar revaro-e2e:local
+        run: docker save --output /tmp/theca-e2e.tar theca-e2e:local
       - name: Upload the built image
         uses: actions/upload-artifact@v7
         with:
-          name: revaro-built-image
-          path: /tmp/revaro-e2e.tar
+          name: theca-built-image
+          path: /tmp/theca-e2e.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -190,16 +190,16 @@ jobs:
       - name: Start virtual audio output for native playback tests
         run: |
           pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=revaro_e2e
-          pactl set-default-sink revaro_e2e
+          pactl load-module module-null-sink sink_name=theca_e2e
+          pactl set-default-sink theca_e2e
       - name: Download the same built image
         uses: actions/download-artifact@v6
         with:
-          name: revaro-built-image
-          path: /tmp/revaro-built-image
+          name: theca-built-image
+          path: /tmp/theca-built-image
       - name: Load the built image
-        run: docker load --input /tmp/revaro-built-image/revaro-e2e.tar
-      - name: Build and start the real Revaro stack
+        run: docker load --input /tmp/theca-built-image/theca-e2e.tar
+      - name: Build and start the real Theca stack
         run: docker compose -f compose.e2e.yml up -d --no-build
       - name: Wait for readiness
         run: |
@@ -258,10 +258,10 @@ jobs:
       - name: Download the tested image
         uses: actions/download-artifact@v6
         with:
-          name: revaro-built-image
-          path: /tmp/revaro-built-image
+          name: theca-built-image
+          path: /tmp/theca-built-image
       - name: Load the tested image
-        run: docker load --input /tmp/revaro-built-image/revaro-e2e.tar
+        run: docker load --input /tmp/theca-built-image/theca-e2e.tar
       - name: Log in to GHCR
         uses: docker/login-action@v4.5.1
         with:
@@ -272,14 +272,14 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6.2.0
         with:
-          images: ghcr.io/vesperglow/revaro
+          images: ghcr.io/vesperglow/theca
           tags: |
             type=raw,value=latest
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
           labels: |
-            org.opencontainers.image.title=revaro
+            org.opencontainers.image.title=theca
             org.opencontainers.image.description=Private local file manager with native media playback
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Tag the tested image
@@ -290,7 +290,7 @@ jobs:
           first_tag=
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
-            docker tag revaro-e2e:local "$tag"
+            docker tag theca-e2e:local "$tag"
             if [ -z "$first_tag" ]; then first_tag="$tag"; fi
           done <<< "$IMAGE_TAGS"
           test -n "$first_tag"
@@ -308,4 +308,4 @@ jobs:
             if [ -n "$current_digest" ]; then digest="$current_digest"; fi
           done <<< "$IMAGE_TAGS"
           test -n "$digest"
-          printf 'Published ghcr.io/vesperglow/revaro@%s\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published ghcr.io/vesperglow/theca@%s\n' "$digest" >> "$GITHUB_STEP_SUMMARY"

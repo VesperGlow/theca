@@ -13,7 +13,7 @@ async function engine(fetch, cache = new MemoryCache(), location = 'http://local
   globalThis.location = new URL(location);
   globalThis.fetch = fetch;
   globalThis.caches = { open: async () => cache, delete: async () => { cache.entries.clear(); return true; } };
-  const core = await import(`../../crates/revaro-web/static/transport-core.js?test=${++serial}`);
+  const core = await import(`../../crates/theca-web/static/transport-core.js?test=${++serial}`);
   Object.assign(core.policy, { chunkBytes: 65536, smallBytes: 4096, idleMs: 25, headersMs: 35, hedgeMs: 15, backoffMs: 1, maxBackoffMs: 2 });
   return core;
 }
@@ -197,7 +197,7 @@ test('upload lost acknowledgements resend only that block and verify SHA-256', a
     async send(body) {
       const count = (counts.get(this.url) || 0) + 1; counts.set(this.url, count);
       const hash = await core.blobHash(body); assert.equal(hash, this.headers.get('x-content-sha256'));
-      assert.equal(this.headers.get('x-revaro-managed'), '1');
+      assert.equal(this.headers.get('x-theca-managed'), '1');
       durable.set(this.url, hash);
       this.upload.onprogress?.({ loaded: body.size }); this.upload.onload?.();
       if (this.url.endsWith('/2') && count === 1) this.onerror?.();
@@ -295,8 +295,8 @@ test('concurrent consumers share a block and one cancellation does not abort the
 test('next-track prefetch and normal playback share the same cache identity', async () => {
   const calls = [];
   const core = await engine(async (url, init) => { const [start, end] = bounds(init); calls.push([start, end]); return bytesResponse(payload, start, end); });
-  const warm = await core.fileResponse(new Request(new URL('/api/files/next/preview?revaro_priority=background', location), {
-    headers: { range: 'bytes=0-131071', 'x-revaro-priority': 'background' },
+  const warm = await core.fileResponse(new Request(new URL('/api/files/next/preview?theca_priority=background', location), {
+    headers: { range: 'bytes=0-131071', 'x-theca-priority': 'background' },
   }));
   await warm.arrayBuffer(); await warm.transportComplete; calls.length = 0;
   const played = await core.fileResponse(new Request(new URL('/api/files/next/preview', location), { headers: { range: 'bytes=0-131071' } }));
@@ -377,7 +377,7 @@ test('cache clearing also prevents a late disk read from restoring private memor
   const entered = new Promise(resolve => { started = resolve; }), gate = new Promise(resolve => { release = resolve; });
   cache.match = async key => {
     const hit = await MemoryCache.prototype.match.call(cache, key);
-    if (new URL(key).pathname === '/.revaro-transport-cache') { started(); await gate; }
+    if (new URL(key).pathname === '/.theca-transport-cache') { started(); await gate; }
     return hit;
   };
   const core = await engine(network, cache);

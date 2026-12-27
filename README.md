@@ -1,10 +1,10 @@
-# Revaro
+# Theca
 
-自托管的个人内容库，把阅读、音乐、图片、视频和 Galgame 放在同一个应用里。Rust 管理账户、文件目录和 SQLite 元数据，原始文件以 UUID blob 存储在服务器硬盘；`revaro-media` 在进程内提供媒体信息和缩略图。
+自托管的个人内容库，把阅读、音乐、图片和视频放在同一个应用里。Rust 管理账户、文件目录和 SQLite 元数据，原始文件以 UUID blob 存储在服务器硬盘；`theca-media` 在进程内提供媒体信息和缩略图。
 
 
-项目采用模块化单体：文件、图片、音乐、视频、小说阅读及 **Luneri（Galgame）** 拥有各自的前后端模块，共享认证、数据库、对象存储和基础 API，统一构建与部署。模块职责、接口和数据兼容约束见 [架构说明](docs/modular-monolith.md)。
-首页只展示“最近使用”：打开过的书籍、音乐、图片、视频和 Galgame 按最近打开时间倒序混排，使用统一卡片，移动端保持两列；未打开文件、普通文档和文件夹不进入首页，阅读和播放进度的后台保存不改变打开顺序。点击卡片直接进入阅读器、播放音乐、预览图片、播放视频或启动 Galgame；从首页播放音乐时，队列只包含当前展示的歌曲，底部播放器跨页面保留。完整文件管理由文件页负责。
+项目采用模块化单体：文件、图片、音乐、视频与小说阅读拥有各自的前后端模块，共享认证、数据库、对象存储和基础 API，统一构建与部署。模块职责、接口和数据兼容约束见 [架构说明](docs/modular-monolith.md)。
+首页只展示“最近使用”：打开过的书籍、音乐、图片和视频按最近打开时间倒序混排，使用统一卡片，移动端保持两列；未打开文件、普通文档和文件夹不进入首页，阅读和播放进度的后台保存不改变打开顺序。点击卡片直接进入阅读器、播放音乐、预览图片或播放视频；从首页播放音乐时，队列只包含当前展示的歌曲，底部播放器跨页面保留。完整文件管理由文件页负责。
 
 阅读书库支持 EPUB/TXT，已读卡片在悬浮或键盘聚焦时于底部显示细进度条，触屏下直接显示；书架和分类筛选与手动 Stack 堆叠独立：桌面可将一本书拖到另一本书或已有堆叠上，触屏可长按多选后点击“堆叠”。一摞书以错位的多层封面展示名称和数量，点击展开；详情页使用返回箭头、名称和数量，右侧为添加与更多菜单；通过“管理书籍”或长按进入多选移出模式，长按拖动内部排序并自动保存，也可用 Alt + 方向键排序；更多菜单提供重命名和解除堆叠。添加书籍使用带小封面的单列选择器，整行可选、搜索保留已选书籍，底部固定显示已选数量和添加按钮；已有堆叠成员显示所属堆叠及移入提示，移动端使用接近全高的底部抽屉。解除只移除展示分组，不改变书架、分类或原文件。Stack 使用独立的 `book_stacks` / `book_stack_items` 表，不复用集合或系列字段。EPUB 3 和 Calibre 系列元数据仅在“推荐堆叠”中提供候选，必须手动创建，升级也不会自动生成堆叠；音乐库复用与其他内容库一致的方块卡片，点击音轨播放，支持歌单和跨页面持续播放；图片库提供图片墙、相册和大图浏览；视频库复用内容库卡片，显示缩略图与时长并使用原有视频播放器。四个内容库支持全局文件名搜索、收藏和分页，通过文件 ID 共用原文件。已有文件会在升级时自动分类，新上传的内容在上传完成后进入相应内容库。
 
@@ -12,9 +12,9 @@
 
 把外挂文件与音轨上传到同一文件夹即可自动关联。例如 `01.flac` 对应 `01.vtt` 字幕和 `01.chapters.vtt` 章节，两者均为 UTF-8 WebVTT。也支持保留完整音频文件名的外挂，例如 `01.wav.vtt`；同一文件夹同时存在两种命名时优先使用 `01.vtt`。字幕按 `audio.currentTime` 同步；章节文件使用普通 WebVTT 的 `开始时间 --> 结束时间` 行，正文为章节标题。优先保留 FLAC 内嵌 CUESHEET / Vorbis 章节的名称与时间点；文件没有内嵌章节时才使用外挂章节。播放器保留现有结构，增加字幕、章节入口、进度条刻度和实际 buffered 分段；滑动进度条在松开时提交跳转。播放完自动进入下一 Track，并提前加载下一 Track 的 metadata。播放位置、当前 Track、完整队列、分类和播放模式保存到服务器；另一台设备登录后恢复同一队列与位置，保持暂停，点击音轨卡片或播放按钮开始。保存使用服务器版本与会话内递增序号，延迟、重复和旧设备的写入不能覆盖已接管的会话；网络失败时待保存记录保留在当前账号的浏览器中，重新联网或刷新后重试。历史读取失败时保留原有记录，不把尚未初始化的媒体时钟当作零进度；用户主动跳到开头仍会保存，未播放完的最后几秒仍会恢复。点击底部播放器的封面打开原有完整音频播放器，保留大封面、倍速、音量、跳转与章节面板。封面和播放条之间显示滚动台词，随播放时间高亮当前句并自动居中；可以手动回看、点击台词跳转，再回到当前句。播放器只提供章节入口；打开或收起不会重载音频，也不会中断跨页面播放。原始 WAV 和 FLAC 都使用原生播放，未恢复额外的 M4A 兼容或转码流程。
 
-文件管理保留上传、文件夹整理、分片续传、下载、分享、回收站、文本编辑及视频播放。八个页面共用一个顶栏，桌面中间以 SVG 图标切换首页、书籍、音乐、图片、视频、文件和回收站；移动端底部只保留首页、文件、内容库菜单和回收站四个图标，书籍、音乐、图库、视频和 Galgame 由内容库汉堡菜单进入。此版本尚未提供作者/歌手/专辑标签、EXIF 日期分组或批注。
+文件管理保留上传、文件夹整理、分片续传、下载、分享、回收站、文本编辑及视频播放。七个页面共用一个顶栏，桌面中间以 SVG 图标切换首页、书籍、音乐、图片、视频、文件和回收站；移动端底部只保留首页、文件、内容库菜单和回收站四个图标，书籍、音乐、图库和视频由内容库汉堡菜单进入。此版本尚未提供作者/歌手/专辑标签、EXIF 日期分组或批注。
 
-界面以柔和的草绿色为主色，首页、内容库、文件页、播放器和弹窗共用浅色底色、文字与交互色值；错误、成功和警告使用各自的状态色。页头与登录页统一使用 SVG 云朵标志。封面与媒体原图保留自身颜色，阅读器保留纸张与夜间主题。
+界面以柔和的草绿色为主色，首页、内容库、文件页、播放器和弹窗共用浅色底色、文字与交互色值；错误、成功和警告使用各自的状态色。页头与登录页统一使用 SVG 典藏匣（Theca）标志。封面与媒体原图保留自身颜色，阅读器保留纸张与夜间主题。
 
 ## 本地体验新版
 
@@ -26,7 +26,7 @@ python3 scripts/seed-preview.py
 python3 scripts/seed-stack-preview.py
 ```
 
-访问 `http://localhost:8081`，账户 `admin`，预览密码 `revaro-preview-2026`。脚本使用 `data/content-preview/` 中的独立数据库、对象及缓存；静态资源放在 `dist/content-preview-web/`。可通过 `PREVIEW_PORT`、`PREVIEW_ROOT` 和 `PREVIEW_PASSWORD` 自定义预览配置。已构建后可用 `./scripts/preview.sh --no-build` 启动。
+访问 `http://localhost:8081`，账户 `admin`，预览密码 `theca-preview-2026`。脚本使用 `data/content-preview/` 中的独立数据库、对象及缓存；静态资源放在 `dist/content-preview-web/`。可通过 `PREVIEW_PORT`、`PREVIEW_ROOT` 和 `PREVIEW_PASSWORD` 自定义预览配置。已构建后可用 `./scripts/preview.sh --no-build` 启动。
 
 演示内容均由本地生成，重复导入会复用同名样例。连接已有预览时可设置 `PREVIEW_BASE_URL`（与服务配置的地址一致）、`PREVIEW_USERNAME` 和 `PREVIEW_PASSWORD`；`PREVIEW_FFMPEG` 可指定 ffmpeg 可执行文件路径。
 
@@ -40,13 +40,13 @@ docker compose up -d
 podman-compose -f compose.host.yml up -d
 ```
 
-Revaro 只提供普通 HTTP，程序默认监听 `127.0.0.1:8080`，可通过 `APP_ADDR` 配置地址和端口。Compose 在容器内监听 `0.0.0.0:8080`，仅向宿主机 loopback 发布 `${APP_PORT:-8080}`。外部 Caddy/Nginx 统一负责 HTTPS、HTTP/2、HTTP/3、证书和公网重定向，并通过 HTTP 连接 Revaro。可信代理头、Cookie、WebSocket、流媒体及 Quadlet 配置见 [反向代理部署](docs/public-ingress.md)。
+Theca 只提供普通 HTTP，程序默认监听 `127.0.0.1:8080`，可通过 `APP_ADDR` 配置地址和端口。Compose 在容器内监听 `0.0.0.0:8080`，仅向宿主机 loopback 发布 `${APP_PORT:-8080}`。外部 Caddy/Nginx 统一负责 HTTPS、HTTP/2、HTTP/3、证书和公网重定向，并通过 HTTP 连接 Theca。可信代理头、Cookie、WebSocket、流媒体及 Quadlet 配置见 [反向代理部署](docs/public-ingress.md)。
 
-镜像为 `ghcr.io/vesperglow/revaro:latest`，以 UID/GID 10001 运行。首次启动时，若未设置 `ADMIN_PASSWORD`，系统生成随机管理员密码并写入容器 `/data/initial-admin-credentials`，文件权限为 0600。登录后请在账户设置中修改凭据，并删除该凭据文件。支持 TOTP 两步验证与恢复码。本地 HTTP 开发使用 `docker compose -f compose.local.yml up -d`，访问 `http://localhost:8080`。
+镜像为 `ghcr.io/vesperglow/theca:latest`，以 UID/GID 10001 运行。首次启动时，若未设置 `ADMIN_PASSWORD`，系统生成随机管理员密码并写入容器 `/data/initial-admin-credentials`，文件权限为 0600。登录后请在账户设置中修改凭据，并删除该凭据文件。支持 TOTP 两步验证与恢复码。本地 HTTP 开发使用 `docker compose -f compose.local.yml up -d`，访问 `http://localhost:8080`。
 
 本地目录：
 
-- `/data/revaro.db`：SQLite 元数据。
+- `/data/theca.db`：SQLite 元数据。
 - `/objects/blobs/<UUID>`：普通文件内容。
 - `/objects/profile/`、`thumbs/` 及阅读对象：持久化附属内容。
 - `/objects/.multipart/`：正在上传的分片。
@@ -54,13 +54,13 @@ Revaro 只提供普通 HTTP，程序默认监听 `127.0.0.1:8080`，可通过 `A
 
 `/data`、`/objects`、`/caches` 是三个平级目录。务必持久化 `/data` 和 `/objects`；`/caches` 可清空重建。数据库和文件均只保存在本机。提供停服备份/恢复命令（见下文），也可以自行备份数据库和对象卷；定时备份由宿主机调度。
 
-Compose 默认创建三个独立的命名卷；若要把文件实际放到另一块磁盘，应将 `revaro-objects` 卷映射到宿主机该磁盘上的目录，并确保 UID/GID 10001 可写。仅分成三个命名卷不保证它们位于不同磁盘。
+Compose 默认创建三个独立的命名卷；若要把文件实际放到另一块磁盘，应将 `theca-objects` 卷映射到宿主机该磁盘上的目录，并确保 UID/GID 10001 可写。仅分成三个命名卷不保证它们位于不同磁盘。
 
-已有安装从单卷布局升级时，先停服并备份旧的 `revaro-data` 卷，再把旧卷中的 `objects/` 内容复制到新的 `revaro-objects` 卷：
+已有安装从单卷布局升级时，先停服并备份旧的 `theca-data` 卷，再把旧卷中的 `objects/` 内容复制到新的 `theca-objects` 卷：
 
 ```sh
-docker compose stop revaro
-docker compose run --rm --no-deps --user 0 --entrypoint sh revaro -ec '
+docker compose stop theca
+docker compose run --rm --no-deps --user 0 --entrypoint sh theca -ec '
   test -d /data/objects
   test -z "$(find /objects -mindepth 1 -maxdepth 1 -print -quit)"
   cp -a /data/objects/. /objects/
@@ -139,16 +139,16 @@ docker compose up -d
 停服后，以与服务相同的环境变量运行（数据库与对象目录必须对应同一个实例）：
 
 ```sh
-revaro backup /backups/revaro-2026-10-02
-revaro restore /backups/revaro-2026-10-02
-revaro reset-admin
+theca backup /backups/theca-2026-10-02
+theca restore /backups/theca-2026-10-02
+theca reset-admin
 ```
 
 `backup` 的目标目录必须不存在，且位于数据/对象目录之外；它生成 SQLite 一致性快照、完整对象副本和 SHA-256 校验清单。`restore` 会先验证校验值与数据库完整性，并要求目标没有数据库、对象目录为空。恢复不需要复制 `/caches`。
 
 `reset-admin` 清除所有会话和 TOTP，生成随机密码并写入 `/data/admin-recovery-credentials-<UUID>`（0600），日志只给出路径。`ADMIN_USERNAME` 非空时用该用户名，否则恢复为 `admin`。读取后登录修改密码并删除凭据文件。服务及这些命令共享进程锁，运行中的实例会拒绝离线操作。
 
-Docker 中可在停服后使用 `docker compose run --rm --no-deps revaro reset-admin`。备份/恢复需要额外将备份目录挂载到容器，并确保 UID/GID 10001 可以写入。
+Docker 中可在停服后使用 `docker compose run --rm --no-deps theca reset-admin`。备份/恢复需要额外将备份目录挂载到容器，并确保 UID/GID 10001 可以写入。
 
 负数保留时间/超时会阻止启动；`TRASH_RETENTION=0` 关闭自动清空，`GC_INTERVAL=0` 关闭孤立对象扫描。阅读派生数据有独立维护任务。`APP_BASE_URL` 必须是无用户名、路径、查询和片段的 HTTP(S) 站点地址。
 
@@ -191,13 +191,3 @@ Rust 本地编译需要 FFmpeg 开发库、clang 和 cmake；Dockerfile 包含�
 ### 统一文件传输
 
 所有文件类型的读取、预览、原生下载、公开链接、阅读资源与分块上传共享传输层。首次最多读取 64 KiB 即可开始交付，后续窗口按吞吐调整；支持 Range/206、强 ETag、局部恢复、停滞检测、退避重试与受限补发。播放缓冲不足时限制后台下载与上传，下一首仅在缓冲充足时有界预取；对齐缓存块、共享在途读取和异步缓存写入减少重复流量与等待。所有非空文件以 1 MiB 起的分片上传并校验 SHA-256，批量 ZIP 支持断流后续传。客户端需要 HTTPS 或 localhost；公网连接的协议协商与回退由浏览器和外部反向代理处理。参数、部署与验证边界见 [文件传输说明](docs/file-transport.md)。
-
-### Galgame 游戏库
-
-顶部“内容库 → Galgame”打开独立游戏库（`/games`）。可手动添加、编辑和移除游戏，直接关联文件管理中现有的完整 ZIP 或游戏目录；目录请选择包含游戏入口的那一层。支持 Kirikiri2 的 `.xp3` 与 SiglusEngine 根目录中的 `Scene.pck` / `Scene.chs`，可选填 Siglus 的 `key.toml` 配置。添加时优先提取游戏内的封面图片，也可上传 JPEG / PNG（最大 8 MiB）或重新提取。支持名称、源文件名和引擎搜索，以及手机布局。长按游戏卡片可进入多选管理，画质设置也在该菜单中完成。
-
-点击封面在新标签页通过 `/p/{short_id}` 调用现有 Web 播放器，原标签页保留游戏库，每次读取均验证登录状态，无需公开分享。ZIP 使用原有 Range 接口；目录资源按需直接读取原文件，不生成第二份游戏数据。条目与缩小后的封面保存在 SQLite 的 `games` 表，通过 `file_id` 引用原文件；移除游戏不删除 ZIP、目录或浏览器存档。播放器兼容性仍以现有两种引擎为准。
-
-### Galgame 网页分享
-
-支持上传完整 Kirikiri2 或 SiglusEngine 游戏 ZIP，创建 `/g/` 链接后在当前域名的内置 WASM 播放器中游玩。使用同源 Range 读取和浏览器本地存档；普通 `/s/` 分享保持原行为。部署要求、ZIP 压缩方式、入口选择和兼容性边界见 [Galgame 分享说明](docs/galgame-sharing.md)。

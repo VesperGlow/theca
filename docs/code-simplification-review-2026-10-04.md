@@ -1,4 +1,4 @@
-# Revaro 冗余代码与精简审查（2026-10-04）
+# Theca 冗余代码与精简审查（2026-10-04）
 
 审查对象是基线 `372795c` 加上当前工作区中已完成的四项功能修复。随后按这份审查完成了八项整理；此前的四项功能修复继续保留。以下先记录实施结果，后面保留原审查依据；原审查中的行号和“建议”描述对应整理前源码。
 
@@ -30,13 +30,13 @@
 ### 最终验证
 
 - `cargo xtask check` 通过：格式检查、native Clippy（`-D warnings`）、428 项 Rust 测试、WASM all-targets 类型检查。
-- `cargo xtask web-build --debug` 与 `cargo build -p revaro-server` 均通过。
+- `cargo xtask web-build --debug` 与 `cargo build -p theca-server` 均通过。
 - 47 项不同的 Chromium 浏览器测试通过：原 CI 组 21 项、内容库与书籍交互 8 项、界面与上传 17 项，以及新增完整音频预览回归 1 项。
 - 浏览器验证覆盖音乐延迟元数据与过期响应、音频预览的服务端/本地续播与结束重播、视频、阅读器目录与进度、分页搜索、文件移动复制、回收站、TOTP 和多个移动端尺寸。
 - 新增音频用例首次运行时误用了普通文件页入口（该入口打开音乐底栏）。修正为回收站的完整音频预览入口后通过；该用例显式提供进度响应，因真实进度 API 排除回收站文件。
 - `git diff --check` 通过。验证使用三个独立临时数据目录，没有使用项目现有用户数据。
 
-日志：`/tmp/revaro-slim-check.log`、`/tmp/revaro-slim-build.log`；浏览器日志和报告保存在 `/tmp/revaro-slim-e2e-esn9pbzu/`，修正后的音频回归日志为 `audio-tests.log`。
+日志：`/tmp/theca-slim-check.log`、`/tmp/theca-slim-build.log`；浏览器日志和报告保存在 `/tmp/theca-slim-e2e-esn9pbzu/`，修正后的音频回归日志为 `audio-tests.log`。
 
 ## 结论与顺序
 
@@ -46,9 +46,9 @@
 
 ## 1. 无用依赖及浏览器 API 配置
 
-- `crates/revaro-server/Cargo.toml:42` 的 `tower-http` 没有生产或测试调用。源码里唯一的 `tower_http` 字符串是 `main.rs:179` 的日志过滤项，静态文件、请求限制与安全中间件均使用项目自己的实现。
-- `crates/revaro-media/Cargo.toml:19` 的开发依赖 `uuid` 没有测试调用。
-- `crates/revaro-web/Cargo.toml:70` 起的 `HtmlTrackElement`、`TextTrack`、`TextTrackCueList`、`TextTrackList`、`TextTrackMode`、`VttCue` 是字幕 API 残留；`MessageEvent` 也没有应用调用。
+- `crates/theca-server/Cargo.toml:42` 的 `tower-http` 没有生产或测试调用。源码里唯一的 `tower_http` 字符串是 `main.rs:179` 的日志过滤项，静态文件、请求限制与安全中间件均使用项目自己的实现。
+- `crates/theca-media/Cargo.toml:19` 的开发依赖 `uuid` 没有测试调用。
+- `crates/theca-web/Cargo.toml:70` 起的 `HtmlTrackElement`、`TextTrack`、`TextTrackCueList`、`TextTrackList`、`TextTrackMode`、`VttCue` 是字幕 API 残留；`MessageEvent` 也没有应用调用。
 
 建议移除两项无用依赖、七项不再使用的 `web-sys` feature，并顺便清理失效日志过滤项。删除开发依赖 `uuid` 不会移除工作区其他模块实际使用的 UUID 支持。
 
@@ -56,16 +56,16 @@
 
 ```sh
 cargo check --offline --workspace --all-targets
-cargo check --offline -p revaro-web --target wasm32-unknown-unknown
+cargo check --offline -p theca-web --target wasm32-unknown-unknown
 ```
 
 临时锁文件从 382 个包减少至 377 个包，移除了 `tower-http`、`async-compression`、`compression-codecs`、`compression-core`、`http-range-header`。这是依赖图减少量，尚未测量 release 二进制或 WASM 体积变化。
 
 ## 2. 已退出界面的样式仍被加载
 
-- `crates/revaro-web/static/styles/shell.css:253` 的 `.connection`、`.connection i`，及该文件移动端的 `.connection` 规则。
-- `crates/revaro-web/static/styles/browser.css:31` 至连接状态灯的两个动画结束位置，保留了对应状态灯及其动画。
-- `crates/revaro-web/static/styles/shell.css:356` 的 `.task-list`、`.task-list article`、`.task-icon`。
+- `crates/theca-web/static/styles/shell.css:253` 的 `.connection`、`.connection i`，及该文件移动端的 `.connection` 规则。
+- `crates/theca-web/static/styles/browser.css:31` 至连接状态灯的两个动画结束位置，保留了对应状态灯及其动画。
+- `crates/theca-web/static/styles/shell.css:356` 的 `.task-list`、`.task-list article`、`.task-icon`。
 
 当前 Rust 组件、静态入口和启动脚本均没有引用这些类。`ui.css:11` 的历史清理说明已经提到旧任务图标，但 `shell.css` 中同类规则仍然存在。
 
@@ -73,7 +73,7 @@ cargo check --offline -p revaro-web --target wasm32-unknown-unknown
 
 ## 3. HTTP 客户端的请求与解码重复
 
-位置：`crates/revaro-web/src/api.rs:776`、`:806`、`:836`、`:880`，以及登录请求 `:640`。
+位置：`crates/theca-web/src/api.rs:776`、`:806`、`:836`、`:880`，以及登录请求 `:640`。
 
 - `get_json_with_request` 和 `send_json` 的发送、成功响应解码、失败映射行为相同，前者还内联复制了一份 `decode_request_error`。
 - `api_request_timeout` 只是完整转发给参数相同的 `api_request_with_timeout`，没有额外策略。
@@ -85,7 +85,7 @@ cargo check --offline -p revaro-web --target wasm32-unknown-unknown
 
 ## 4. 共享类型的 null 兼容 helper 重复
 
-位置：`crates/revaro-core/src/api.rs:19`、`model.rs:283`、`media.rs:8`、`reader.rs:18`。
+位置：`crates/theca-core/src/api.rs:19`、`model.rs:283`、`media.rs:8`、`reader.rs:18`。
 
 这四个模块合计有 20 份同一模式的实现：反序列化 `Option<T>`，遇到 null 返回 `T::default()`。类型分别是字符串、数字、布尔值、数组和时间戳，其中部分函数仅名字不同。
 
@@ -107,15 +107,15 @@ where
 
 | 位置 | 现状 | 建议 |
 |---|---|---|
-| `revaro-server/src/file_routes.rs:194`、`:211` | `lookup_file_for_commit` 和 `lookup_file_any` 的签名、SQL、解码及错误映射完全相同 | 上传和创建文档调用统一使用 `lookup_file_any` |
-| `revaro-server/src/web.rs:209` | `read_asset` 在仓库中没有任何调用，注释所称的测试也没有使用它 | 删除函数和仅为它引入的 `AsyncReadExt` |
-| `revaro-web/src/components/uploads.rs:1380` | `retryable` 忽略参数并恒返回 true；唯一调用中的 `!retryable(&error)` 永远为 false | 删除 helper 和恒假的分支，保留原重试次数、取消和最终错误处理 |
-| `revaro-web/src/components/file_browser.rs:2839`、`media.rs:850`、`video.rs:898` | 三份 `thumbnail_url` 完全相同 | 统一到浏览器侧资源 URL helper，保留 ETag 编码和版本参数 |
-| `revaro-web/src/components/icons.rs:73`、`:149` | `close_square` 和 `x` 产生相同 SVG | 调用方统一使用 `x`，删除重复实现及旧任务注释 |
+| `theca-server/src/file_routes.rs:194`、`:211` | `lookup_file_for_commit` 和 `lookup_file_any` 的签名、SQL、解码及错误映射完全相同 | 上传和创建文档调用统一使用 `lookup_file_any` |
+| `theca-server/src/web.rs:209` | `read_asset` 在仓库中没有任何调用，注释所称的测试也没有使用它 | 删除函数和仅为它引入的 `AsyncReadExt` |
+| `theca-web/src/components/uploads.rs:1380` | `retryable` 忽略参数并恒返回 true；唯一调用中的 `!retryable(&error)` 永远为 false | 删除 helper 和恒假的分支，保留原重试次数、取消和最终错误处理 |
+| `theca-web/src/components/file_browser.rs:2839`、`media.rs:850`、`video.rs:898` | 三份 `thumbnail_url` 完全相同 | 统一到浏览器侧资源 URL helper，保留 ETag 编码和版本参数 |
+| `theca-web/src/components/icons.rs:73`、`:149` | `close_square` 和 `x` 产生相同 SVG | 调用方统一使用 `x`，删除重复实现及旧任务注释 |
 
 ## 6. 三种播放器重复管理相同生命周期
 
-位置：`crates/revaro-web/src/components/audio.rs:99`、`video.rs:117`、`music_player.rs:53`、`:148`。
+位置：`crates/theca-web/src/components/audio.rs:99`、`video.rs:117`、`music_player.rs:53`、`:148`。
 
 音频预览、视频预览和音乐底栏分别实现了进度读取、元数据就绪、恢复、保存、音量偏好和结束清理。音频/视频还分别维护相同的 `safe_duration` 和 `clear_timer`；视频的保存调度函数与音频组件内闭包做的是同类工作。
 
@@ -131,7 +131,7 @@ where
 
 ## 7. 书库查询可以减少重复子查询并改善可读性
 
-位置：`crates/revaro-server/src/library_routes.rs:93`。
+位置：`crates/theca-server/src/library_routes.rs:93`。
 
 同一次列表查询多次关联读取 `library_items`、`library_state`、阅读进度和媒体元数据，并在字段、分组和排序里重复插入 series/最近活动表达式。结果读取依赖 `row.get(15)` 至 `row.get(23)` 的列序号，字段调整比较难检查。
 
@@ -141,9 +141,9 @@ where
 
 ## 8. 大组件可以按职责拆分
 
-- `crates/revaro-web/src/components/file_browser.rs`：2,988 行，包含加载、文件操作、预览、对话框、下载及路由协调。
-- `crates/revaro-web/src/components/reader.rs`：3,059 行，包含阅读 UI、DOM anchor/布局测量、导航、翻页和进度保存。
-- `crates/revaro-web/src/components/content_shell.rs`：1,030 行，包含导航、内容库加载、集合管理、批量操作、卡片和首页。
+- `crates/theca-web/src/components/file_browser.rs`：2,988 行，包含加载、文件操作、预览、对话框、下载及路由协调。
+- `crates/theca-web/src/components/reader.rs`：3,059 行，包含阅读 UI、DOM anchor/布局测量、导航、翻页和进度保存。
+- `crates/theca-web/src/components/content_shell.rs`：1,030 行，包含导航、内容库加载、集合管理、批量操作、卡片和首页。
 
 建议先沿现有函数边界移动：阅读器拆 DOM anchor/布局/持久化，文件页拆加载与操作控制器、卡片和下载 helper，内容库拆列表控制器、集合管理和卡片/首页视图。先保持状态所有权和挂载生命周期，再逐步调整接口；纯移动文件主要改善阅读和后续维护，不保证总行数减少。
 
@@ -151,4 +151,4 @@ where
 
 进行了源码调用检索、相同函数体比对和 manifest/样式引用核对。仅依赖及浏览器 feature 删减在临时副本中通过了 native all-targets 与 WASM 类型检查；其他建议尚未实施或重新运行浏览器测试。
 
-验证日志：`/tmp/revaro-redundancy-native.log`、`/tmp/revaro-redundancy-wasm.log`。临时副本已删除，当前工作区保留此前的四项功能修复。
+验证日志：`/tmp/theca-redundancy-native.log`、`/tmp/theca-redundancy-wasm.log`。临时副本已删除，当前工作区保留此前的四项功能修复。

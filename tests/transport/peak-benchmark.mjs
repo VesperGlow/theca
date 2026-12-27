@@ -63,7 +63,7 @@ async function measure(moduleURL, label, scenario) {
     controller.abort(); await bulk; clearInterval(timer);
   }
 }
-const current = new URL('../../crates/revaro-web/static/transport-core.js', import.meta.url).href;
+const current = new URL('../../crates/theca-web/static/transport-core.js', import.meta.url).href;
 for (const scenario of ['cold-large', 'foreground-with-bulk']) {
   if (process.argv[2]) await measure(pathToFileURL(process.argv[2]).href, 'before', scenario);
   await measure(current, 'after', scenario);

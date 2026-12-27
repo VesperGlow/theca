@@ -239,14 +239,14 @@ test('trash audio preview keeps saved and local resume positions, defaults and c
 
     // An empty legacy history uses this player's local migration fallback.
     saved = { position: 0, duration: 90 }
-    await page.evaluate(id => localStorage.setItem(`revaro-audio-position:${id}`, '30'), song.id)
+    await page.evaluate(id => localStorage.setItem(`theca-audio-position:${id}`, '30'), song.id)
     await card.click()
     await expect.poll(() => audio.evaluate(element => element.currentTime)).toBeGreaterThanOrEqual(30)
     expect(await audio.evaluate(element => element.currentTime)).toBeLessThan(35)
     await page.locator('.preview-close').click()
     await expect(audio).toHaveCount(0)
 
-    await page.evaluate(id => localStorage.setItem(`revaro-audio-position:${id}`, '89'), song.id)
+    await page.evaluate(id => localStorage.setItem(`theca-audio-position:${id}`, '89'), song.id)
     await card.click()
     await expect.poll(() => audio.evaluate(element => element.readyState)).toBeGreaterThanOrEqual(1)
     await expect.poll(() => audio.evaluate(element => element.paused)).toBe(false)

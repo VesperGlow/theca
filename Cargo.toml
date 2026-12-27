@@ -7,14 +7,14 @@ version = "1.0.0"
 edition = "2024"
 rust-version = "1.98"
 license = "AGPL-3.0-or-later"
-repository = "https://github.com/VesperGlow/revaro"
+repository = "https://github.com/VesperGlow/theca"
 authors = ["VesperGlow"]
 
 [workspace.dependencies]
 # --- workspace members, so members can depend on each other ---
-revaro-core = { path = "crates/revaro-core" }
-revaro-media = { path = "crates/revaro-media" }
-revaro-reader = { path = "crates/revaro-reader" }
+theca-core = { path = "crates/theca-core" }
+theca-media = { path = "crates/theca-media" }
+theca-reader = { path = "crates/theca-reader" }
 
 # --- shared types (native + wasm32) ---
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }

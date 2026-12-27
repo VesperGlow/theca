@@ -32,7 +32,7 @@ for (const format of ['wav', 'flac']) {
       const ffmpeg = process.env.E2E_FFMPEG || 'ffmpeg'
       try { execFileSync(ffmpeg, ['-version'], { stdio: 'ignore' }) }
       catch { test.skip(true, 'Set E2E_FFMPEG to generate the long FLAC fixture') }
-      const directory = mkdtempSync(join(tmpdir(), 'revaro-audio-range-'))
+      const directory = mkdtempSync(join(tmpdir(), 'theca-audio-range-'))
       try {
         writeFileSync(join(directory, 'long.wav'), buffer)
         execFileSync(ffmpeg, ['-v', 'error', '-i', join(directory, 'long.wav'), '-c:a', 'flac', join(directory, 'long.flac')])
@@ -44,7 +44,7 @@ for (const format of ['wav', 'flac']) {
     const page = await context.newPage()
     try {
       await login(page)
-      await page.evaluate(() => localStorage.setItem('revaro-music-volume', '0'))
+      await page.evaluate(() => localStorage.setItem('theca-music-volume', '0'))
       await page.reload()
       const headers = { origin: new URL(page.url()).origin }
       const name = `audio-range-${format}-${Date.now()}`

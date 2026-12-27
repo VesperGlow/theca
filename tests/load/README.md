@@ -9,10 +9,10 @@
 需要 Python 3 和已构建的 Rust 服务端，不依赖 Python 第三方包。
 
 ```sh
-cargo build -p revaro-server --release
-python3 tests/load/resilience.py --binary target/release/revaro \
+cargo build -p theca-server --release
+python3 tests/load/resilience.py --binary target/release/theca \
   --files 100000 --requests 600 --workers 8 --max-p95-ms 2000 \
-  --output /tmp/revaro-resilience-load.json
+  --output /tmp/theca-resilience-load.json
 ```
 
 默认创建 100 个目录和 10 万条图片元数据，混合访问目录列表、图片库、最近打开
@@ -46,10 +46,10 @@ npm ci --ignore-scripts
 npx playwright install chromium
 cd ../..
 E2E_BASE_URL=http://127.0.0.1:18080 \
-  SOAK_OUTPUT=/tmp/revaro-browser-soak.json node tests/load/browser-soak.cjs
+  SOAK_OUTPUT=/tmp/theca-browser-soak.json node tests/load/browser-soak.cjs
 ```
 
-默认测试账户为 `admin` / `revaro-e2e-password`，可用 `E2E_USERNAME` 和
+默认测试账户为 `admin` / `theca-e2e-password`，可用 `E2E_USERNAME` 和
 `E2E_PASSWORD` 覆盖。本机 Chromium 可通过 `PLAYWRIGHT_EXECUTABLE_PATH` 指定。
 
 脚本执行 10 轮预热和两组各 75 轮操作：打开文档、输入 256 KiB 未保存内容、

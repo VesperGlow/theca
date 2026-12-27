@@ -1,10 +1,10 @@
-# Revaro 阅读、音乐、图库三合一改造方案
+# Theca 阅读、音乐、图库三合一改造方案
 
 状态：第一版已实现并提供独立本地预览；本文保留完整改造方向，实施范围见 [第一版说明](content-library-preview.md)。基于当前 Rust workspace、数据库迁移、主要前端组件、文件生命周期、阅读与媒体接口、项目文档和现有 E2E 用例审阅。
 
 ## 1. 推荐方向
 
-把 Revaro 定位为自托管的个人内容库：阅读、音乐、图库成为主要入口，文件管理承担上传、整理、下载和恢复的基础职责。
+把 Theca 定位为自托管的个人内容库：阅读、音乐、图库成为主要入口，文件管理承担上传、整理、下载和恢复的基础职责。
 
 同一个文件只保留一份原始内容。书架、歌单、相册通过文件 ID 建立关系，不要求把旧文件移动到三个指定目录，也不为每个内容库再上传一份副本。用户可以一边阅读或看图，一边播放音乐。
 
@@ -34,18 +34,18 @@
 
 主要依据：
 
-- [应用入口](../crates/revaro-web/src/app.rs)、[文件浏览器](../crates/revaro-web/src/modules/files/file_browser.rs)、[路由逻辑](../crates/revaro-web/src/logic/routing.rs)
-- [音频播放器](../crates/revaro-web/src/modules/music/audio.rs)、[媒体预览](../crates/revaro-web/src/modules/images/media.rs)、[媒体探测](../crates/revaro-media/src/probe.rs)
-- [阅读模型](../crates/revaro-reader/src/model.rs)、[阅读接口](../crates/revaro-server/src/modules/books/reader.rs)、[阅读器架构](reader-flow.md)
-- [文件查询](../crates/revaro-server/src/listing_routes.rs)、[初始数据库](../crates/revaro-server/migrations/001_local_product.sql)、[媒体模型](../crates/revaro-core/src/media.rs)
-- [上传队列与进度浮窗](../crates/revaro-web/src/components/uploads.rs)、[上传完成流程](../crates/revaro-server/src/upload_routes.rs)、[存储与运行边界](data-plane.md)
+- [应用入口](../crates/theca-web/src/app.rs)、[文件浏览器](../crates/theca-web/src/modules/files/file_browser.rs)、[路由逻辑](../crates/theca-web/src/logic/routing.rs)
+- [音频播放器](../crates/theca-web/src/modules/music/audio.rs)、[媒体预览](../crates/theca-web/src/modules/images/media.rs)、[媒体探测](../crates/theca-media/src/probe.rs)
+- [阅读模型](../crates/theca-reader/src/model.rs)、[阅读接口](../crates/theca-server/src/modules/books/reader.rs)、[阅读器架构](reader-flow.md)
+- [文件查询](../crates/theca-server/src/listing_routes.rs)、[初始数据库](../crates/theca-server/migrations/001_local_product.sql)、[媒体模型](../crates/theca-core/src/media.rs)
+- [上传队列与进度浮窗](../crates/theca-web/src/components/uploads.rs)、[上传完成流程](../crates/theca-server/src/upload_routes.rs)、[存储与运行边界](data-plane.md)
 
 ## 3. 应用导航与页面形态
 
 建议延续现有全宽、简洁的布局，用顶部主导航形成清晰的内容入口。
 
 ```text
-Revaro   首页  阅读  音乐  图库                   搜索  导入  任务  账户
+Theca   首页  阅读  音乐  图库                   搜索  导入  任务  账户
 ──────────────────────────────────────────────────────────────────
 页面标题、当前内容库的分类/筛选与操作
 

@@ -14,7 +14,7 @@ class Media extends EventTarget {
   async play() { this.plays++; this.paused = false; }
 }
 globalThis.HTMLMediaElement = Media;
-const { watchNativeRecovery } = await import('../../crates/revaro-web/static/transport-client.js');
+const { watchNativeRecovery } = await import('../../crates/theca-web/static/transport-client.js');
 const wait = () => new Promise(resolve => setTimeout(resolve, 25));
 function observe() {
   const listeners = new Map();

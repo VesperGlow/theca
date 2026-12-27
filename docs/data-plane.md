@@ -1,14 +1,14 @@
 # Rust server、媒体与本地存储
 
-Revaro 由一个 `revaro` 进程提供 HTTP 服务。`revaro-server` 负责认证、SQLite
-事务、本地对象存储、上传任务和响应语义；`revaro-media` 在同一进程内负责媒体
+Theca 由一个 `theca` 进程提供 HTTP 服务。`theca-server` 负责认证、SQLite
+事务、本地对象存储、上传任务和响应语义；`theca-media` 在同一进程内负责媒体
 探测与缩略图生成。
 
 ## 数据与文件
 
 容器中的 `/data`、`/objects` 和 `/caches` 是平级目录，分别由独立卷挂载：
 
-- `/data/revaro.db` 保存 SQLite 元数据和账户配置，适合放在高 I/O 存储上；
+- `/data/theca.db` 保存 SQLite 元数据和账户配置，适合放在高 I/O 存储上；
 - `/objects` 保存原文件、上传分片和持久化派生对象；
 - `/caches` 保存可重建的媒体、阅读缓存和应用临时工作文件。
 
@@ -35,10 +35,10 @@ HLS、音视频合并、字幕转换或归档解压。
 
 ## 构建与运行
 
-`cargo xtask build` 先生成 `wasm32` Leptos bundle，再构建 release `revaro`
+`cargo xtask build` 先生成 `wasm32` Leptos bundle，再构建 release `theca`
 二进制。Dockerfile 在与运行层匹配的 FFmpeg 前缀上运行 workspace 检查和发布
-构建，最终镜像只复制 `revaro`、`dist/web` 和必要的 native libraries。
+构建，最终镜像只复制 `theca`、`dist/web` 和必要的 native libraries。
 
-容器以 UID/GID 10001 运行；`APP_WEB_DIR` 指向镜像内的 `/opt/revaro/web`。
+容器以 UID/GID 10001 运行；`APP_WEB_DIR` 指向镜像内的 `/opt/theca/web`。
 Compose 使用只读根文件系统、`/tmp` tmpfs、无额外 capability 和 `/readyz`
 healthcheck。

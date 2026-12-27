@@ -25,7 +25,7 @@ python3 scripts/seed-preview.py  # 可选；已有内容时跳过
 ```
 
 - 地址：`http://localhost:8081`
-- 账户：`admin` / `revaro-preview-2026`
+- 账户：`admin` / `theca-preview-2026`
 - 数据：`data/content-preview/database`、`objects`、`caches`
 - 前端：`dist/content-preview-web`
 - 支持 `PREVIEW_PORT`、`PREVIEW_ROOT`、`PREVIEW_PASSWORD`；构建完成后用 `--no-build` 启动。

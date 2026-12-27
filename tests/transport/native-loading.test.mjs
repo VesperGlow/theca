@@ -6,7 +6,7 @@ async function engine(network) {
   globalThis.location = new URL('http://localhost:8081/');
   globalThis.fetch = network;
   globalThis.caches = { open: () => { throw new Error('native requests must keep the browser HTTP cache'); } };
-  return import(`../../crates/revaro-web/static/transport-core.js?native=${++serial}`);
+  return import(`../../crates/theca-web/static/transport-core.js?native=${++serial}`);
 }
 function request(destination, headers = {}) {
   const result = new Request(new URL('/api/files/original/preview', location), { headers });

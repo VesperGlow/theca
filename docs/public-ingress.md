@@ -1,6 +1,6 @@
 # HTTP 服务与外部反向代理
 
-Revaro 只提供普通 HTTP，默认监听 `127.0.0.1:8080`。用 `APP_ADDR=IP:端口` 修改监听地址，IPv6 使用 `[::1]:8080`。HTTPS、HTTP/2、HTTP/3、证书及 HTTP 到 HTTPS 的重定向全部由外部 Caddy/Nginx 管理。Revaro 不创建 UDP 或额外的公网监听器。
+Theca 只提供普通 HTTP，默认监听 `127.0.0.1:8080`。用 `APP_ADDR=IP:端口` 修改监听地址，IPv6 使用 `[::1]:8080`。HTTPS、HTTP/2、HTTP/3、证书及 HTTP 到 HTTPS 的重定向全部由外部 Caddy/Nginx 管理。Theca 不创建 UDP 或额外的公网监听器。
 
 ## 应用配置
 
@@ -35,26 +35,26 @@ docker compose up -d
 podman-compose -f compose.host.yml up -d
 ```
 
-默认 Compose 在容器内监听 `0.0.0.0:8080`，仅发布宿主机 `127.0.0.1:8080`。`APP_BIND_IP` 和 `APP_PORT` 控制宿主机发布地址与端口，容器内仍用 8080；`compose.local.yml` 提供相同的 HTTP 配置。宿主机网络使用 `APP_ADDR` 控制监听地址，修改端口时同时把 `APP_BASE_URL` 设置为实际访问地址。若代理运行在同一个容器网络，可直接代理 `http://revaro:8080`，仅允许代理访问该网络。
+默认 Compose 在容器内监听 `0.0.0.0:8080`，仅发布宿主机 `127.0.0.1:8080`。`APP_BIND_IP` 和 `APP_PORT` 控制宿主机发布地址与端口，容器内仍用 8080；`compose.local.yml` 提供相同的 HTTP 配置。宿主机网络使用 `APP_ADDR` 控制监听地址，修改端口时同时把 `APP_BASE_URL` 设置为实际访问地址。若代理运行在同一个容器网络，可直接代理 `http://theca:8080`，仅允许代理访问该网络。
 
-Rootless Podman Quadlet 示例，保存为 `~/.config/containers/systemd/revaro.container`：
+Rootless Podman Quadlet 示例，保存为 `~/.config/containers/systemd/theca.container`：
 
 ```ini
 [Unit]
-Description=Revaro HTTP service
+Description=Theca HTTP service
 After=network-online.target
 Wants=network-online.target
 
 [Container]
-Image=ghcr.io/vesperglow/revaro:latest
-ContainerName=revaro
+Image=ghcr.io/vesperglow/theca:latest
+ContainerName=theca
 Network=host
 Environment=APP_ADDR=127.0.0.1:8080
 Environment=APP_BASE_URL=https://files.example.com
 Environment=TRUSTED_PROXIES=127.0.0.1/32,::1/128
-Volume=revaro-data.volume:/data
-Volume=revaro-objects.volume:/objects
-Volume=revaro-caches.volume:/caches
+Volume=theca-data.volume:/data
+Volume=theca-objects.volume:/objects
+Volume=theca-caches.volume:/caches
 ReadOnly=true
 Tmpfs=/tmp:rw,size=1g,mode=1777
 NoNewPrivileges=true
@@ -67,7 +67,7 @@ Restart=always
 WantedBy=default.target
 ```
 
-同时创建三个对应的 `.volume` 文件（例如 `revaro-data.volume`，内容为 `[Volume]`）。执行 `systemctl --user daemon-reload` 和 `systemctl --user start revaro.service`。不需要低端口 sysctl、证书挂载或网络 capabilities；镜像只声明 HTTP 8080。
+同时创建三个对应的 `.volume` 文件（例如 `theca-data.volume`，内容为 `[Volume]`）。执行 `systemctl --user daemon-reload` 和 `systemctl --user start theca.service`。不需要低端口 sysctl、证书挂载或网络 capabilities；镜像只声明 HTTP 8080。
 
 ## Caddy
 
@@ -88,7 +88,7 @@ Caddy 默认向上游提供 Host、客户端 IP 和原始协议头，并支持 W
 以下 `map` 放在 `http` 上下文，`location` 放在已经配置好公网 HTTPS 与证书的 `server` 内。HTTP 到 HTTPS 的重定向也在外部代理配置中完成。
 
 ```nginx
-map $http_upgrade $revaro_connection {
+map $http_upgrade $theca_connection {
     default upgrade;
     ''      '';
 }
@@ -103,7 +103,7 @@ location / {
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection $revaro_connection;
+    proxy_set_header Connection $theca_connection;
     proxy_request_buffering off;
     proxy_buffering off;
     proxy_cache off;

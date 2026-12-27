@@ -218,8 +218,8 @@ for (const mobile of [false, true]) {
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       }
-      mkdirSync('/tmp/revaro-account-preview', { recursive: true })
-      await account.screenshot({ path: `/tmp/revaro-account-preview/account-${mobile ? 'mobile' : 'desktop'}.png` })
+      mkdirSync('/tmp/theca-account-preview', { recursive: true })
+      await account.screenshot({ path: `/tmp/theca-account-preview/account-${mobile ? 'mobile' : 'desktop'}.png` })
 
       await settings.getByLabel('两步验证', { exact: true }).click({ position: { x: 2, y: 26 } })
       const totp = page.locator('.totp-dialog')

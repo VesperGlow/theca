@@ -8,7 +8,7 @@ p.add_argument('--output', required=True)
 p.add_argument('--batch', action='store_true')
 p.add_argument('--latency-ms', type=float, default=0)
 a = p.parse_args()
-with tempfile.TemporaryDirectory(prefix='revaro-performance-') as tmp:
+with tempfile.TemporaryDirectory(prefix='theca-performance-') as tmp:
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]
     base = f'http://127.0.0.1:{port}'

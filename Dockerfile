@@ -17,7 +17,7 @@ RUN curl --retry 5 --retry-all-errors --connect-timeout 30 -fsSL \
 WORKDIR /src/ffmpeg
 # PNG artwork in FLAC needs zlib even when external library autodetection is off.
 RUN ./configure \
-      --prefix=/opt/revaro/ffmpeg \
+      --prefix=/opt/theca/ffmpeg \
       --disable-autodetect \
       --disable-doc --disable-debug --disable-ffplay --disable-ffprobe --disable-network --disable-postproc \
       --disable-encoders --disable-muxers \
@@ -39,10 +39,10 @@ RUN apt-get -o Acquire::Retries=5 update \
 
 # Build and runtime use the same FFmpeg sonames. The image is intentionally
 # amd64-only, matching the supported publication target in CI.
-COPY --from=ffmpeg /opt/revaro/ffmpeg /opt/revaro/ffmpeg
-ENV PATH=/opt/revaro/ffmpeg/bin:$PATH \
-    PKG_CONFIG_PATH=/opt/revaro/ffmpeg/lib/pkgconfig \
-    LD_LIBRARY_PATH=/opt/revaro/ffmpeg/lib \
+COPY --from=ffmpeg /opt/theca/ffmpeg /opt/theca/ffmpeg
+ENV PATH=/opt/theca/ffmpeg/bin:$PATH \
+    PKG_CONFIG_PATH=/opt/theca/ffmpeg/lib/pkgconfig \
+    LD_LIBRARY_PATH=/opt/theca/ffmpeg/lib \
     CARGO_NET_RETRY=10 \
     CARGO_HTTP_TIMEOUT=120 \
     CARGO_INCREMENTAL=0 \
@@ -77,8 +77,8 @@ RUN cargo chef prepare --recipe-path recipe.json
 
 FROM rust-base AS rust-dependencies
 COPY --from=rust-planner /src/recipe.json ./recipe.json
-RUN cargo chef cook --locked --release --package revaro-server --recipe-path recipe.json \
-    && cargo chef cook --locked --release --package revaro-web --target wasm32-unknown-unknown --recipe-path recipe.json \
+RUN cargo chef cook --locked --release --package theca-server --recipe-path recipe.json \
+    && cargo chef cook --locked --release --package theca-web --target wasm32-unknown-unknown --recipe-path recipe.json \
     && cargo chef cook --locked --package xtask --recipe-path recipe.json
 
 FROM rust-dependencies AS rust-build
@@ -90,15 +90,15 @@ COPY xtask ./xtask
 # Standalone builds retain their check gate. CI performs the same complete
 # checks in its Rust job and gates publication on that job, avoiding a second
 # compilation and test run inside Docker.
-ARG REVARO_RUN_CHECKS=1
-RUN case "$REVARO_RUN_CHECKS" in \
+ARG THECA_RUN_CHECKS=1
+RUN case "$THECA_RUN_CHECKS" in \
       1) cargo xtask check ;; \
       0) ;; \
-      *) echo 'REVARO_RUN_CHECKS must be 0 or 1' >&2; exit 1 ;; \
+      *) echo 'THECA_RUN_CHECKS must be 0 or 1' >&2; exit 1 ;; \
     esac \
     && cargo xtask build \
     && mkdir -p /artifacts \
-    && cp target/release/revaro /artifacts/revaro \
+    && cp target/release/theca /artifacts/theca \
     && cp -a dist/web /artifacts/web \
     && rm -rf target
 # Do not export another multi-GB layer of per-commit compiler intermediates.
@@ -112,17 +112,17 @@ RUN apt-get -o Acquire::Retries=5 update \
     tzdata wget libstdc++6 libgcc-s1 \
     zlib1g libbz2-1.0 liblzma5 libzstd1 liblz4-1 \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 revaro \
-    && useradd --system --uid 10001 --gid revaro --no-create-home revaro \
-    && mkdir -p /opt/revaro/web /data /objects /caches/.cache \
-    && chown -R revaro:revaro /data /objects /caches
+    && groupadd --system --gid 10001 theca \
+    && useradd --system --uid 10001 --gid theca --no-create-home theca \
+    && mkdir -p /opt/theca/web /data /objects /caches/.cache \
+    && chown -R theca:theca /data /objects /caches
 
-COPY --from=rust-build /artifacts/revaro /usr/local/bin/revaro
-COPY --from=rust-build /artifacts/web /opt/revaro/web
-COPY --from=ffmpeg /opt/revaro/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
-# Shared media libraries for revaro media inspection and ffmpeg CLI runtime.
-COPY --from=ffmpeg /opt/revaro/ffmpeg/lib/libav*.so* /usr/local/lib/
-COPY --from=ffmpeg /opt/revaro/ffmpeg/lib/libsw*.so* /usr/local/lib/
+COPY --from=rust-build /artifacts/theca /usr/local/bin/theca
+COPY --from=rust-build /artifacts/web /opt/theca/web
+COPY --from=ffmpeg /opt/theca/ffmpeg/bin/ffmpeg /usr/local/bin/ffmpeg
+# Shared media libraries for theca media inspection and ffmpeg CLI runtime.
+COPY --from=ffmpeg /opt/theca/ffmpeg/lib/libav*.so* /usr/local/lib/
+COPY --from=ffmpeg /opt/theca/ffmpeg/lib/libsw*.so* /usr/local/lib/
 RUN strip --strip-unneeded /usr/local/bin/ffmpeg /usr/local/lib/libav*.so* /usr/local/lib/libsw*.so* 2>/dev/null || true \
     && ldconfig
 
@@ -130,9 +130,9 @@ ENV HOME=/data \
     XDG_CACHE_HOME=/caches/.cache \
     APP_OBJECTS_DIR=/objects \
     APP_CACHES_DIR=/caches \
-    APP_WEB_DIR=/opt/revaro/web
+    APP_WEB_DIR=/opt/theca/web
 WORKDIR /data
-USER revaro
+USER theca
 VOLUME ["/data", "/objects", "/caches"]
 EXPOSE 8080/tcp
-ENTRYPOINT ["/usr/local/bin/revaro"]
+ENTRYPOINT ["/usr/local/bin/theca"]

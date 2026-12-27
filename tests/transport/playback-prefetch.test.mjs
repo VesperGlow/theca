@@ -6,8 +6,8 @@ test('native playback reports pressure without redundant worker prefetch', async
   globalThis.location = new URL('http://localhost:8081/');
   globalThis.self = { location, addEventListener: (name, handler) => listeners.set(name, handler) };
   globalThis.fetch = async request => { calls.push(request); return new Response('native bytes'); };
-  const core = await import('../../crates/revaro-web/static/transport-core.js');
-  await import('../../crates/revaro-web/static/transport-sw.js');
+  const core = await import('../../crates/theca-web/static/transport-core.js');
+  await import('../../crates/theca-web/static/transport-sw.js');
   const message = state => listeners.get('message')({
     data: { type: 'playback-state', state: { key: 'audio', nextUrl: '/api/files/next/preview', ...state } },
     source: { id: 'player-tab' }, waitUntil: () => { throw new Error('native playback must not start worker prefetch'); },

@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 
 // Exercise the real stylesheet cascade without a running API or book fixtures.
-const staticRoot = new URL('../../crates/revaro-web/static/', import.meta.url)
+const staticRoot = new URL('../../crates/theca-web/static/', import.meta.url)
 const manifest = readFileSync(new URL('styles.css', staticRoot), 'utf8')
 const styles = [...manifest.matchAll(/@import "([^"]+)";/g)]
   .map(match => readFileSync(new URL(match[1], staticRoot), 'utf8')).join('\n')

@@ -76,13 +76,13 @@ def epub(title, palette):
             manifest += f'<item id="c{number}" href="c{number}.xhtml" media-type="application/xhtml+xml"/>'
             spine += f'<itemref idref="c{number}"/>'
             toc += f'<li><a href="c{number}.xhtml">第{number}章 · {heading}</a></li>'
-            paragraphs = ["这是一份为 Revaro 本地预览创作的演示内容。你可以翻页，调整字号，打开目录，也可以一边阅读一边听音乐。",
+            paragraphs = ["这是一份为 Theca 本地预览创作的演示内容。你可以翻页，调整字号，打开目录，也可以一边阅读一边听音乐。",
                           "清晨的光照进窗边，桌上放着一本读到一半的书。我们把忙碌暂时放下，在下一段文字里寻找自己的节奏。",
                           "收藏不必总是很多。有时是一段话，有时是一首旋律，有时是一张让人想起远方的画面。它们都可以安静地留在自己的空间里。",
                           "现在关闭阅读器，再次打开这本书，便可以继续上次的位置。演示书籍和示例图片可以删除，随后导入你自己的收藏。"]
             content=f'<html><body><h1>第{number}章 · {heading}</h1>'+''.join(f'<p>{p}</p>' for p in paragraphs*10)+"</body></html>"
             archive.writestr(f"OEBPS/c{number}.xhtml",content)
-        archive.writestr("OEBPS/content.opf",f'<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title><dc:creator>Revaro 演示</dc:creator><meta name="cover" content="cover"/></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>')
+        archive.writestr("OEBPS/content.opf",f'<package><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>{title}</dc:title><dc:creator>Theca 演示</dc:creator><meta name="cover" content="cover"/></metadata><manifest>{manifest}</manifest><spine>{spine}</spine></package>')
         archive.writestr("OEBPS/nav.xhtml",f'<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>{toc}</ol></nav></body></html>')
         archive.writestr("OEBPS/cover.png",png(280,420,palette,True))
     return output.getvalue()
@@ -123,7 +123,7 @@ def upload(name, mime, data, parent=ROOT):
 
 
 def video(palette, duration, ffmpeg):
-    with tempfile.TemporaryDirectory(prefix="revaro-demo-video-") as directory:
+    with tempfile.TemporaryDirectory(prefix="theca-demo-video-") as directory:
         image, output = Path(directory)/"scene.png", Path(directory)/"scene.webm"
         image.write_bytes(png(960, 540, palette))
         subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-loop", "1", "-i", str(image),
@@ -136,7 +136,7 @@ def main():
     ffmpeg = os.environ.get("PREVIEW_FFMPEG") or shutil.which("ffmpeg")
     if not ffmpeg:
         raise SystemExit("Set PREVIEW_FFMPEG to an ffmpeg executable to generate video samples")
-    request("/api/auth/login","POST",{"username":os.environ.get("PREVIEW_USERNAME", "admin"),"password":os.environ.get("PREVIEW_PASSWORD","revaro-preview-2026"),"second_factor":""})
+    request("/api/auth/login","POST",{"username":os.environ.get("PREVIEW_USERNAME", "admin"),"password":os.environ.get("PREVIEW_PASSWORD","theca-preview-2026"),"second_factor":""})
     palettes=[((190,210,191),(116,151,134),(56,102,82),(237,225,164)),((221,198,164),(180,149,116),(113,110,83),(249,229,178)),((178,194,211),(123,147,164),(59,93,117),(246,223,178)),((224,193,188),(164,135,139),(103,104,113),(249,227,185))]
     books=[upload(title+".epub","application/epub+zip",epub(title,palettes[i])) for i,title in enumerate(["窗边慢读","山间随笔","把生活留在这一页"])]
     songs=[upload(title+".wav","audio/wav",ambient(root)) for title,root in [("晨间轻音 · 演示",174),("林间回声 · 演示",196),("夜色渐深 · 演示",146.83)]]
@@ -149,7 +149,7 @@ def main():
     folder = existing("示例资料") or request("/api/directories", "POST", {"parent_id": ROOT, "name": "示例资料"})
     files=[]
     for name,mime,content in [
-        ("预览说明.md", "text/markdown", "# Revaro 预览样例\n\n书籍、音乐、图片、视频和文件均已加入演示内容。\n\n点击顶栏选择按钮进入选择模式，再点击卡片并通过批量操作栏管理。\n\n这些内容由本地脚本生成，可以保留或删除。\n"),
+        ("预览说明.md", "text/markdown", "# Theca 预览样例\n\n书籍、音乐、图片、视频和文件均已加入演示内容。\n\n点击顶栏选择按钮进入选择模式，再点击卡片并通过批量操作栏管理。\n\n这些内容由本地脚本生成，可以保留或删除。\n"),
         ("周末出行清单.csv", "text/csv", "项目,数量,备注\n书籍,2,随身阅读\n相机,1,记录风景\n耳机,1,听轻音乐\n"),
         ("收藏配置.json", "application/json", json.dumps({"name":"生活的片刻","theme":"blue-grey","favorites":["阅读","音乐","旅行"]},ensure_ascii=False,indent=2)),
     ]:
@@ -157,7 +157,7 @@ def main():
     upload("旅行计划.md", "text/markdown", "# 周末旅行\n\n- 上午：山间散步\n- 下午：窗边阅读\n- 傍晚：拍摄日落\n".encode(), folder["id"])
     archive=io.BytesIO()
     with zipfile.ZipFile(archive,"w",zipfile.ZIP_DEFLATED) as bundle:
-        bundle.writestr("README.md", "Revaro 本地生成的压缩包示例。\n")
+        bundle.writestr("README.md", "Theca 本地生成的压缩包示例。\n")
     files.append(upload("示例资料包.zip","application/zip",archive.getvalue()))
     collections=request("/api/library/collections")
     for kind,name,items in [("book","想慢慢读的书",books),("audio","阅读时的轻音乐",songs),("image","生活的片刻",photos[:4]),("video","想再看一遍的风景",videos)]:
