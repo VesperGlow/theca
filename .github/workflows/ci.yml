@@ -46,9 +46,23 @@ jobs:
           node-version: 24.22.1
       - name: Test shared transport recovery
         run: node --test tests/transport/*.test.mjs
+      - name: Check formatting
+        run: |
+          if ! fmt_out="$(cargo fmt --all -- --check 2>&1)"; then
+            echo "$fmt_out"
+            first_diff="$(printf '%s\n' "$fmt_out" | head -n 40 | tr '\n' ' ' | sed 's/%/%25/g')"
+            echo "::error title=cargo fmt::$first_diff"
+            exit 1
+          fi
       - name: Check the workspace
         # fmt + clippy (-D warnings) + the full test suite + wasm32 type-check.
-        run: cargo xtask check
+        run: |
+          if ! check_out="$(cargo xtask check 2>&1)"; then
+            echo "$check_out"
+            tail_err="$(printf '%s\n' "$check_out" | tail -n 40 | tr '\n' ' ' | sed 's/%/%25/g')"
+            echo "::error title=xtask check::$tail_err"
+            exit 1
+          fi
       - name: Check modular-monolith boundaries
         run: python3 scripts/check-module-boundaries.py
       - name: Audit Rust dependencies
