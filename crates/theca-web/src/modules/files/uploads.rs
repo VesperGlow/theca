@@ -13,9 +13,7 @@ use leptos::prelude::*;
 use theca_core::api::files::CreateDirectoryRequest;
 use theca_core::api::uploads::{CompleteUploadRequest, CreateUploadRequest, PartUrl};
 use theca_core::limits;
-use theca_core::model::{
-    File as ModelFile, FileKind, UploadMode, UploadStatus as UploadLifecycle,
-};
+use theca_core::model::{File as ModelFile, FileKind, UploadMode, UploadStatus as UploadLifecycle};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{AbortController, Blob, DragEvent, File as BrowserFile, FileList, HtmlInputElement};

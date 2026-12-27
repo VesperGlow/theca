@@ -1479,10 +1479,7 @@ async fn multipart_put_acknowledges_parts_and_conflicting_retries_cannot_replace
     assert_eq!(status, StatusCode::OK, "{file}");
     let mut payload = part;
     payload.push(18);
-    assert_eq!(
-        file["content_hash"],
-        theca_core::keys::sha256_hex(&payload)
-    );
+    assert_eq!(file["content_hash"], theca_core::keys::sha256_hex(&payload));
 }
 
 #[tokio::test]
@@ -1618,10 +1615,7 @@ async fn failed_upload_metadata_commit_retains_parts_and_retry_reuses_staged_obj
         .await;
     assert_eq!(status, StatusCode::OK, "{file}");
     assert_eq!(file["etag"], etag);
-    assert_eq!(
-        file["content_hash"],
-        theca_core::keys::sha256_hex(&payload)
-    );
+    assert_eq!(file["content_hash"], theca_core::keys::sha256_hex(&payload));
 }
 
 #[tokio::test]
@@ -1706,10 +1700,7 @@ async fn startup_recovers_a_publication_interrupted_before_its_checkpoint() {
         file["etag"], etag,
         "recovery must not reassemble an already published object"
     );
-    assert_eq!(
-        file["content_hash"],
-        theca_core::keys::sha256_hex(&payload)
-    );
+    assert_eq!(file["content_hash"], theca_core::keys::sha256_hex(&payload));
 }
 
 #[tokio::test]
