@@ -785,7 +785,10 @@ pub fn PersistentMusicPlayer(controller: MusicController) -> impl IntoView {
         if let Some(element) = next_audio.get() {
             let audio: web_sys::HtmlAudioElement = element.unchecked_into();
             if let Some(file) = next {
-                audio.set_src(&format!("/api/files/{}/preview?theca_priority=background", file.id));
+                audio.set_src(&format!(
+                    "/api/files/{}/preview?theca_priority=background",
+                    file.id
+                ));
             } else {
                 let _ = audio.remove_attribute("src");
             }
