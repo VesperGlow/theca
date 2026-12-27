@@ -556,6 +556,12 @@ impl CacheManager {
 
         let (flight, receiver, leader) = {
             let mut state = self.lock_state();
+            if class_config.memory
+                && let Some(data) = state.get_memory(class, key)?
+            {
+                state.class_hit(class);
+                return Ok(data);
+            }
             state.class_miss(class);
             if state.closed {
                 return Err(CacheError::Closed);
