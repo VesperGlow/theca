@@ -74,7 +74,12 @@ jobs:
         run: |
           export PATH="$HOME/.cargo-audit/bin:$PATH"
           command -v cargo-audit >/dev/null 2>&1 || cargo install cargo-audit --locked --version 0.22.2 --root "$HOME/.cargo-audit"
-          cargo audit --file Cargo.lock
+          if ! audit_out="$(cargo audit --file Cargo.lock 2>&1)"; then
+            echo "$audit_out"
+            summary="$(printf '%s\n' "$audit_out" | grep -E '^(Crate:|Version:|Title:|ID:|Solution:|error:)' | tr '\n' ' ' | sed 's/%/%25/g')"
+            echo "::error title=cargo-audit::$summary"
+            exit 1
+          fi
       - name: Build the release server for load checks
         # The release web bundle is built and exercised by the container job.
         run: cargo build --locked --release -p theca-server
