@@ -11,8 +11,8 @@ use leptos::ev::{Event, MouseEvent, WheelEvent};
 use leptos::prelude::*;
 use theca_core::classify;
 use theca_core::model::File;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{Element, HtmlImageElement, KeyboardEvent, PointerEvent};
 
 use crate::browser;

@@ -26,14 +26,14 @@
 //! ±1 step acceptance window. Replay protection rejects any accepted step that
 //! is not strictly greater than `admin_totp_last_step`.
 
-use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 use hmac::{Hmac, Mac as _};
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
-use theca_core::api::auth::TotpStatus;
 use theca_core::Timestamp;
+use theca_core::api::auth::TotpStatus;
 
 use crate::db::DbError;
 

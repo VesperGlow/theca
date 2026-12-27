@@ -4,9 +4,9 @@ use js_sys::{Function, Object, Reflect};
 use leptos::ev::{Event, MouseEvent, PointerEvent};
 use leptos::prelude::*;
 use theca_core::model::File;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
 use web_sys::{
     Element, HtmlInputElement, HtmlMediaElement, HtmlSelectElement, HtmlVideoElement, KeyboardEvent,
 };

@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
-use theca_core::api::Health;
 use theca_core::ApiError;
+use theca_core::api::Health;
 
 use crate::state::AppState;
 use crate::{middleware, web};

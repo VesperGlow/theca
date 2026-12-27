@@ -1,11 +1,11 @@
 //! Video metadata; decoding is a bounded shared platform service.
+use crate::services::media::{MediaKind, ensure_media_metadata, ready_media_file};
+use crate::{auth::AuthUser, state::AppState};
 use axum::{
     Json, Router,
     extract::{Path as PathParam, State},
     routing::get,
 };
-use crate::services::media::{MediaKind, ensure_media_metadata, ready_media_file};
-use crate::{auth::AuthUser, state::AppState};
 use std::sync::Arc;
 use theca_core::media::MediaProbe;
 pub(crate) fn routes() -> Router<Arc<AppState>> {

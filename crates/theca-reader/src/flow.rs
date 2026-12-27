@@ -985,8 +985,8 @@ fn escape_html(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{Book, Chapter, Format};
     use super::*;
+    use crate::model::{Book, Chapter, Format};
     use theca_core::reader::TocEntry;
 
     fn txt_book(text: &str) -> Book {

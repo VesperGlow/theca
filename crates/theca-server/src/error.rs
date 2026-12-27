@@ -39,8 +39,8 @@ pub fn invalid_json() -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use axum::body::to_bytes;
     use super::*;
+    use axum::body::to_bytes;
     use theca_core::ErrorCode;
 
     async fn body_of(response: Response) -> (StatusCode, serde_json::Value) {

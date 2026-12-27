@@ -1,11 +1,11 @@
 //! Expiring public links and authenticated link management.
+use crate::{auth::extract::AuthUser, modules::files::service::lookup_file, state::AppState};
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{Path, State},
     routing::get,
 };
-use crate::{auth::extract::AuthUser, modules::files::service::lookup_file, state::AppState};
 use rusqlite::{OptionalExtension, params};
 use std::sync::Arc;
 use theca_core::{

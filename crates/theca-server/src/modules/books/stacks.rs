@@ -4,16 +4,16 @@ use std::collections::HashSet;
 use rusqlite::{Connection, Transaction, params};
 use theca_core::stacks::{CreateStack, RenameStack, Stack, StackMembers, StackSuggestion};
 
+use super::library::db;
+use crate::modules::files::service::{FILE_COLUMNS, scan_file};
+use crate::{auth::AuthUser, auth_routes::JsonBody, state::AppState};
 use axum::{
     Json, Router,
     extract::{Path, State},
     routing::get,
 };
-use crate::modules::files::service::{FILE_COLUMNS, scan_file};
-use crate::{auth::AuthUser, auth_routes::JsonBody, state::AppState};
 use rusqlite::OptionalExtension;
 use std::sync::Arc;
-use super::library::db;
 use theca_core::{ApiError, Timestamp};
 
 pub(super) fn routes() -> Router<Arc<AppState>> {

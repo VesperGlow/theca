@@ -32,9 +32,9 @@ use theca_core::api::book::SaveProgressRequest;
 use theca_core::classify;
 use theca_core::model::File;
 use theca_core::reader::{Anchor, FlowManifest, TocTarget};
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
+use wasm_bindgen::closure::Closure;
 use web_sys::{DomRect, Element, EventTarget, HtmlElement, HtmlInputElement, Node};
 
 use crate::api;

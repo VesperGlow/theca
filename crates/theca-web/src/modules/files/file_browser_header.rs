@@ -2,8 +2,8 @@
 
 use leptos::prelude::*;
 use theca_core::model::File;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 use crate::browser;
 use crate::logic::format::format_size;

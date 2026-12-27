@@ -7,15 +7,15 @@ use std::io::{self, Write};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use axum::Router;
 use axum::extract::{FromRequest, Path as PathParam, Request, State};
 use axum::response::Response;
-use axum::Router;
 use axum::routing::{get, post};
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rusqlite::Connection;
-use theca_core::api::BatchDownloadTicket;
 use theca_core::ApiError;
+use theca_core::api::BatchDownloadTicket;
 use theca_core::model::{File, FileKind, FileStatus};
 use theca_core::validate::validate_batch_download_ids;
 use zip::write::SimpleFileOptions;

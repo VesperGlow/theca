@@ -1,6 +1,6 @@
 //! Authenticated operational statistics.
-use axum::{Json, Router, extract::State, routing::get};
 use crate::{auth::extract::AuthUser, state::AppState};
+use axum::{Json, Router, extract::State, routing::get};
 use std::sync::Arc;
 use theca_core::ApiError;
 pub fn routes() -> Router<Arc<AppState>> {
@@ -31,12 +31,12 @@ async fn status(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use axum::{
         body::Body,
         http::{Request, StatusCode},
     };
     use http_body_util::BodyExt;
-    use super::*;
     use theca_core::system::SystemStatusSummary;
     use tower::ServiceExt;
 

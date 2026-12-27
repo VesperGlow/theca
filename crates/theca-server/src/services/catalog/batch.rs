@@ -1,7 +1,7 @@
 //! Set-based library mutations: one request and one durable transaction per batch.
+use super::*;
 use crate::modules::files::service::selection_ids as ids;
 use rusqlite::{Connection, params};
-use super::*;
 use theca_core::library::{CollectionMembers, FavoriteBatch};
 
 pub(super) fn routes() -> Router<Arc<AppState>> {

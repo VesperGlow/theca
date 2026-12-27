@@ -4,8 +4,8 @@ use std::{cell::RefCell, rc::Rc};
 
 use leptos::prelude::*;
 use theca_core::model::File;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 use crate::components::selection_toolbar::SelectionActions;
 

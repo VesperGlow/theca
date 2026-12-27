@@ -1,13 +1,13 @@
 //! Bounded directory listing and literal filename search.
-use axum::{
-    Json, Router,
-    extract::{Query, State},
-    routing::get,
-};
 use crate::{
     auth::extract::AuthUser,
     modules::files::service::{FILE_COLUMNS, lookup_file, scan_file},
     state::AppState,
+};
+use axum::{
+    Json, Router,
+    extract::{Query, State},
+    routing::get,
 };
 use std::sync::Arc;
 use theca_core::ids::ROOT_ID;

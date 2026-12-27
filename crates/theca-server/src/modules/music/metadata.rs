@@ -1,12 +1,12 @@
 //! Music metadata and optional chapter/subtitle sidecars.
+use crate::modules::files::service as file_routes;
+use crate::services::media::{MediaKind, ensure_media_metadata, ready_media_file};
+use crate::{auth::AuthUser, state::AppState};
 use axum::{
     Json, Router,
     extract::{Path as PathParam, State},
     routing::get,
 };
-use crate::modules::files::service as file_routes;
-use crate::services::media::{MediaKind, ensure_media_metadata, ready_media_file};
-use crate::{auth::AuthUser, state::AppState};
 use rusqlite::OptionalExtension;
 use std::sync::Arc;
 use theca_core::model::File;

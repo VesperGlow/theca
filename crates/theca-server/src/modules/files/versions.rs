@@ -1,12 +1,12 @@
 //! Immutable document snapshots, retained across saves and restoration.
+use crate::{
+    auth::extract::AuthUser, auth_routes::JsonBody, modules::files::service::lookup_file,
+    state::AppState,
+};
 use axum::{
     Json, Router,
     extract::{Path, State},
     routing::get,
-};
-use crate::{
-    auth::extract::AuthUser, auth_routes::JsonBody, modules::files::service::lookup_file,
-    state::AppState,
 };
 use rusqlite::{Connection, params};
 use std::sync::Arc;

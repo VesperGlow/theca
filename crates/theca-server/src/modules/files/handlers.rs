@@ -17,8 +17,8 @@ use axum::routing::get;
 use axum::{Json, Router};
 use rusqlite::Connection;
 use serde::Deserialize;
-use theca_core::api::{Children, FileDetail};
 use theca_core::ApiError;
+use theca_core::api::{Children, FileDetail};
 use theca_core::keys;
 use theca_core::model::{File, FileKind, FileStatus};
 use theca_core::time::Timestamp;
@@ -1142,14 +1142,14 @@ fn conflict_or(error: DbError) -> ApiError {
 
 #[cfg(test)]
 mod tests {
-    use axum::body::Body;
+    use super::*;
     use crate::config::Config;
     use crate::db::Database;
     use crate::storage::LocalStore;
+    use axum::body::Body;
     use futures_util::StreamExt as _;
     use http::{Request, StatusCode};
     use http_body_util::BodyExt as _;
-    use super::*;
     use theca_core::ids::ROOT_ID;
     use tower::ServiceExt as _;
 

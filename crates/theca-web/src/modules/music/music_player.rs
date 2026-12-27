@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use theca_core::media::AudioMedia;
 use theca_core::model::File;
 use theca_core::progress::ListeningQueue;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 
 use crate::components::icons;
 use crate::components::menu::{ActionMenu, MenuIcon};

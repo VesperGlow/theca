@@ -9,8 +9,8 @@ use leptos::ev::{Event, PointerEvent};
 use leptos::prelude::*;
 use theca_core::media::{AudioChapter, AudioMedia};
 use theca_core::model::File;
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
 use web_sys::{
     HtmlAudioElement, HtmlInputElement, HtmlMediaElement, HtmlSelectElement, KeyboardEvent,
 };

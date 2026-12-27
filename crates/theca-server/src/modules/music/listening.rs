@@ -1,11 +1,11 @@
 //! Account-wide listening queue; existing setting key and revisions are preserved.
-use axum::{Json, Router, extract::State, routing::get};
 use crate::modules::files::service::database_error;
 use crate::services::{
     media::require_media_file,
     playback::{read_listening_session, write_listening_session},
 };
 use crate::{auth::AuthUser, auth_routes::JsonBody, db::DbError, state::AppState};
+use axum::{Json, Router, extract::State, routing::get};
 use std::sync::Arc;
 use theca_core::ApiError;
 pub(super) fn routes() -> Router<Arc<AppState>> {

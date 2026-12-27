@@ -18,10 +18,10 @@ use axum::extract::{FromRequest, Request, State};
 use axum::response::{IntoResponse as _, Response};
 use axum::{Json, Router, routing};
 use axum_extra::extract::cookie::{Cookie, SameSite};
-use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use http::header::{self, HeaderValue};
+use base64::engine::general_purpose::STANDARD;
 use http::StatusCode;
+use http::header::{self, HeaderValue};
 use theca_core::api::auth::{
     AvatarRequest, ChangePasswordRequest, ChangeUsernameRequest, LoginRequest, PasswordCodeRequest,
     PasswordRequest, TotpRecovery, TotpSetup,

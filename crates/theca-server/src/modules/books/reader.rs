@@ -16,11 +16,11 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use bytes::Bytes;
-use http::header::{CONTENT_DISPOSITION, HeaderValue};
 use http::StatusCode;
+use http::header::{CONTENT_DISPOSITION, HeaderValue};
 use rusqlite::OptionalExtension;
-use theca_core::api::book::{Info as BookInfo, Progress as BookProgress, SaveProgressRequest};
 use theca_core::ApiError;
+use theca_core::api::book::{Info as BookInfo, Progress as BookProgress, SaveProgressRequest};
 use theca_core::model::{File, FileKind, FileStatus};
 use theca_core::{keys, reader as reader_model};
 
@@ -785,8 +785,8 @@ mod tests {
     use http::header::{CONTENT_LENGTH, CONTENT_TYPE};
     use std::io::{Cursor, Write};
 
-    use axum::body::Body;
     use crate::db::DbError;
+    use axum::body::Body;
     use http::{HeaderMap, Request, StatusCode};
     use http_body_util::BodyExt as _;
     use theca_core::ids::ROOT_ID;
