@@ -660,6 +660,7 @@ pub fn AccountSettings(
             leptos::task::spawn_local(async move {
                 api::logout().await;
                 on_logout.run(());
+                crate::modules::files::clear_drafts();
             });
         })
     };

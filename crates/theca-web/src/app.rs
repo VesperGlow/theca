@@ -54,7 +54,6 @@ fn App() -> impl IntoView {
     let on_login = Callback::new(move |profile: Session| session.set(Some(profile)));
     let on_logout = Callback::new(move |(): ()| {
         crate::modules::files::flush_drafts();
-        crate::modules::files::clear_drafts();
         crate::modules::books::clear_reader_cache();
         session.set(None);
     });

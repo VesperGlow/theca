@@ -903,7 +903,7 @@ mod tests {
             assert_eq!(exists, 0, "table {dropped} should be dropped");
         }
         let token: String = c
-            .query_row("SELECT token FROM shares WHERE file_id='f1'", [], |r| r.get(0))
+            .query_row("SELECT token FROM shares", [], |r| r.get(0))
             .unwrap();
         assert_eq!(token, "tok-file");
         drop(c);

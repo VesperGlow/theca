@@ -67,10 +67,7 @@ impl ListingController {
         let reload = StoredValue::new(None::<Callback<bool>>);
         let load = Callback::new(move |more: bool| {
             let current_page = page.get_untracked();
-            if matches!(
-                current_page,
-                LibraryPage::Home | LibraryPage::Files | LibraryPage::Trash
-            ) {
+            if current_page == LibraryPage::Home || current_page.is_file_workspace() {
                 active.with_value(|controller| {
                     if let Some(controller) = controller {
                         controller.abort();
