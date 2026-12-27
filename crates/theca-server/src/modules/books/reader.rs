@@ -292,9 +292,8 @@ async fn book_cover(
     if book.cover.is_empty() {
         return Err(ApiError::not_found("这本书没有内嵌封面"));
     }
-    let content_type = theca_core::classify::safe_delivery_mime(
-        theca_reader::asset_content_type(&book.cover_ext),
-    );
+    let content_type =
+        theca_core::classify::safe_delivery_mime(theca_reader::asset_content_type(&book.cover_ext));
     let resource = Arc::new(BookResource {
         attachment: content_type == "application/octet-stream",
         content_type,

@@ -1091,8 +1091,8 @@ mod tests {
         fn new() -> Self {
             static COUNTER: AtomicU32 = AtomicU32::new(0);
             let unique = COUNTER.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir()
-                .join(format!("theca-storage-{}-{unique}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("theca-storage-{}-{unique}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             Self(path)
         }

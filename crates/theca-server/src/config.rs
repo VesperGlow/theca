@@ -583,10 +583,7 @@ mod tests {
             ("APP_OBJECTS_DIR", "/mnt/objects"),
         ])
         .unwrap();
-        assert_eq!(
-            config.database_path(),
-            PathBuf::from("/srv/theca/theca.db")
-        );
+        assert_eq!(config.database_path(), PathBuf::from("/srv/theca/theca.db"));
         assert_eq!(config.objects_dir(), PathBuf::from("/mnt/objects"));
     }
 

@@ -651,10 +651,7 @@ impl Database {
             transaction
                 .execute(
                     "INSERT INTO schema_migrations(version, applied_at) VALUES(?1, ?2)",
-                    rusqlite::params![
-                        migration.version,
-                        theca_core::Timestamp::now().to_rfc3339()
-                    ],
+                    rusqlite::params![migration.version, theca_core::Timestamp::now().to_rfc3339()],
                 )
                 .map_err(|source| DbError::Migration {
                     name: migration.name,
